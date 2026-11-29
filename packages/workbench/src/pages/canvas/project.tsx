@@ -142,6 +142,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const projectId = project.id;
     const containerRef = useRef<HTMLDivElement>(null);
     const hasCanvasClipboard = useRef(false);
+    const uploadInputRef = useRef<HTMLInputElement>(null);
+    const uploadPositionRef = useRef<Position | null>(null);
     const previewRef = useRef<ReturnType<CanvasSession["beginPreview"]> | null>(null);
     const rafRef = useRef<number | null>(null);
     const nodeDraggingRef = useRef(false);
@@ -195,7 +197,23 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const { view, hoverNodeId, canvasTool, isMiniMapOpen } = useCanvasView(session, containerRef, setContextMenu);
     useLayoutEffect(() => view ? registerCanvasViewCommands(session, view) : undefined, [session, view]);
     const [nodeCreatePosition, setNodeCreatePosition] = useState<Position | null>(null);
-    const [assetPickerOpen, setAssetPickerOpen] = useState(false);
+    const [backgroundMenu, setBackgroundMenu] = useState<{ x: number; y: number; position: Position } | null>(null);
+    const [assetPickerPosition, setAssetPickerPosition] = useState<Position | null>(null);
+    useEffect(() => {
+        if (!backgroundMenu) return;
+        const close = () => setBackgroundMenu(null);
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === "Escape") close();
+        };
+        window.addEventListener("pointerdown", close);
+        window.addEventListener("resize", close);
+        window.addEventListener("keydown", onKeyDown);
+        return () => {
+            window.removeEventListener("pointerdown", close);
+            window.removeEventListener("resize", close);
+            window.removeEventListener("keydown", onKeyDown);
+        };
+    }, [backgroundMenu]);
     const [toolbarNodeId, setToolbarNodeId] = useState<string | null>(null);
     const [imageSettingsOwner, setImageSettingsOwner] = useState<AbortSignal | null>(null);
     const nodeImageSettingsOpen = imageSettingsOwner !== null && !imageSettingsOwner.aborted;
@@ -605,9 +623,8 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         }
     }, [commandOptions, session]);
 
-    const pasteClipboard = useCallback(async () => {
+    const pasteClipboard = useCallback(async (position = getCanvasCenter!()) => {
         try {
-            const position = getCanvasCenter!();
             if (hasCanvasClipboard.current) {
                 const result = await hostActions.canvasPasteFromClipboard({ position });
                 session.signal.throwIfAborted();
@@ -1041,34 +1058,40 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, prompt } } : node)));
     }, []);
 
-    const handleDrop = useCallback(
-        (event: ReactDragEvent<HTMLDivElement>) => {
-            event.preventDefault();
-            const files = Array.from(event.dataTransfer.files).filter(
-                (item) => item.type.startsWith("image/") || item.type.startsWith("video/") || isAudioFile(item),
-            );
-            if (!files.length) return;
+    const importFilesAt = useCallback((files: File[], position: Position) => {
+        const media = files.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/") || isAudioFile(file));
+        if (!media.length) return;
+        const before = session.getSnapshot().nodes;
+        void executeCommand(canvasImportMedia, { files: media, position }, commandOptions).then((snapshot) => {
+            if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
+        }).catch((error) => {
+            if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+        });
+    }, [commandOptions, session]);
 
-            const position = screenToCanvas(event.clientX, event.clientY);
-            const before = session.getSnapshot().nodes;
-            void executeCommand(canvasImportMedia, { files, position }, commandOptions).then((snapshot) => {
-                if (!commandOptions.scope.signal.aborted) registerChangedCanvasAssets(before, snapshot.nodes);
-            }).catch((error) => {
-                if (!commandOptions.scope.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
-            });
-        },
-        [commandOptions, screenToCanvas],
-    );
-
-    const preventCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
-        if ((event.target as HTMLElement).closest("[data-node-id]")) return;
+    const handleDrop = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
         event.preventDefault();
+        importFilesAt(Array.from(event.dataTransfer.files), screenToCanvas(event.clientX, event.clientY));
+    }, [importFilesAt, screenToCanvas]);
+
+    const handleCanvasContextMenu = useCallback((event: ReactMouseEvent) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest("[data-node-id],[data-connection-id],[data-canvas-no-zoom],[data-connection-create-menu]")) return;
+        event.preventDefault();
+        if (referencePickerNodeId || event.shiftKey || event.altKey) return;
         setContextMenu(null);
-    }, []);
+        setNodeCreatePosition(null);
+        setBackgroundMenu({
+            x: event.clientX,
+            y: event.clientY,
+            position: screenToCanvas(event.clientX, event.clientY),
+        });
+    }, [referencePickerNodeId, screenToCanvas]);
 
     const handleAssetInsert = useCallback(async (asset: CanvasAssetInput, signal: AbortSignal) => {
-        await executeCommand(canvasInsertAsset, { asset, position: getCanvasCenter!() }, { ...commandOptions, signal });
-    }, [commandOptions, getCanvasCenter]);
+        if (!assetPickerPosition) return;
+        await executeCommand(canvasInsertAsset, { asset, position: assetPickerPosition }, { ...commandOptions, signal });
+    }, [assetPickerPosition, commandOptions]);
 
     // Memoize every callback and render function passed to CanvasNode.
     // CanvasNode uses React.memo, but new prop references would invalidate it on every render and rerender every node
@@ -1103,6 +1126,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     onViewportChange={(next) => {
                         setViewport(next);
                         setContextMenu(null);
+                        setBackgroundMenu(null);
                     }}
                     onCanvasMouseDown={(event) => {
                         if (!referencePickerNodeId) handleCanvasMouseDown(event);
@@ -1113,7 +1137,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         setContextMenu(null);
                         setNodeCreatePosition(screenToCanvas(event.clientX, event.clientY));
                     }}
-                    onContextMenu={preventCanvasContextMenu}
+                    onContextMenu={handleCanvasContextMenu}
                     onDrop={handleDrop}
                 >
                     <svg className="absolute left-0 top-0 h-[10000px] w-[10000px] overflow-visible" style={{ pointerEvents: "none", transform: "translateZ(0)", zIndex: 0 }}>
@@ -1218,6 +1242,54 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
                 {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
 
+                {backgroundMenu ? (
+                    <div
+                        className="fixed z-[80] flex max-h-[calc(100vh-16px)] w-52 max-w-[calc(100vw-16px)] flex-col overflow-auto rounded-xl border p-1 shadow-2xl [&>button]:min-h-8 [&>button]:rounded-md [&>button]:px-2 [&>button]:text-left [&>button]:text-sm [&>button:hover]:bg-black/10 dark:[&>button:hover]:bg-white/10"
+                        style={{
+                            left: Math.max(8, Math.min(backgroundMenu.x, window.innerWidth - 216)),
+                            top: Math.max(8, Math.min(backgroundMenu.y, window.innerHeight - 210)),
+                            background: theme.toolbar.panel,
+                            borderColor: theme.toolbar.border,
+                        }}
+                        aria-label="画布操作"
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onContextMenu={(event) => event.preventDefault()}
+                    >
+                        <button type="button" onClick={() => {
+                            setNodeCreatePosition(backgroundMenu.position);
+                            setBackgroundMenu(null);
+                        }}>添加节点</button>
+                        <button type="button" onClick={() => {
+                            uploadPositionRef.current = backgroundMenu.position;
+                            uploadInputRef.current?.click();
+                            setBackgroundMenu(null);
+                        }}>上传</button>
+                        <button type="button" onClick={() => {
+                            setAssetPickerPosition(backgroundMenu.position);
+                            setBackgroundMenu(null);
+                        }}>从画布素材库选择</button>
+                        <button type="button" onClick={() => {
+                            void pasteClipboard(backgroundMenu.position);
+                            setBackgroundMenu(null);
+                        }}>粘贴</button>
+                        <button type="button" onClick={() => {
+                            undoCanvas();
+                            setBackgroundMenu(null);
+                        }}>撤销</button>
+                        <button type="button" onClick={() => {
+                            redoCanvas();
+                            setBackgroundMenu(null);
+                        }}>重做</button>
+                    </div>
+                ) : null}
+
+                <input ref={uploadInputRef} type="file" hidden multiple accept="image/*,video/*,audio/*" onChange={(event) => {
+                    const position = uploadPositionRef.current;
+                    if (position) importFilesAt(Array.from(event.currentTarget.files ?? []), position);
+                    event.currentTarget.value = "";
+                    uploadPositionRef.current = null;
+                }} />
+
                 {contextMenu ? (
                     <CanvasNodeContextMenu
                         menu={contextMenu}
@@ -1256,7 +1328,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     </footer>
                 </CanvasDialog>
 
-                <AssetPickerModal parentSignal={commandOptions.scope.signal} open={assetPickerOpen} onInsert={handleAssetInsert} onClose={() => setAssetPickerOpen(false)} />
+                <AssetPickerModal parentSignal={commandOptions.scope.signal} open={Boolean(assetPickerPosition)} onInsert={handleAssetInsert} onClose={() => setAssetPickerPosition(null)} />
             </section>
         </main>
     );
