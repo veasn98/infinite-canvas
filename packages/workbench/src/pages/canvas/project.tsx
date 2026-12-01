@@ -534,17 +534,21 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         return { nodeIds, connectionIds };
     }, [activeNodeId, connections, nodeById, nodes]);
 
+    const pendingReferenceIds = useRef(new Set<string>());
     const referenceConnectedNodeIds = useMemo(() => {
         if (!referencePickerNodeId) return null;
         const connected = new Set([referencePickerNodeId]);
         for (const node of canvasNeighbors({ nodes, connections }, referencePickerNodeId, "upstream", "connection")) {
             connected.add(node.id);
             if (node.type === CanvasNodeType.Group) {
-                for (const child of getGroupResourceNodes(node.id, nodes)) connected.add(child.id);
+                for (const child of getGroupResourceNodes(node.id, nodes, "render", commandOptions.scope)) connected.add(child.id);
             }
         }
         return connected;
-    }, [nodes, connections, referencePickerNodeId]);
+    }, [nodes, connections, referencePickerNodeId, commandOptions]);
+    const availableReferenceIds = useMemo(() => new Set(referenceConnectedNodeIds
+        ? nodes.filter((node) => !referenceConnectedNodeIds.has(node.id) && isCanvasReferenceNode(node, nodes, "render", commandOptions.scope)).map((node) => node.id)
+        : []), [nodes, referenceConnectedNodeIds, commandOptions, nodeRegistryVersion]);
     useAgentBridge({
         session,
         title: currentProject?.title ?? project.title,
@@ -572,11 +576,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }, [referencePickerNodeId]);
 
     const selectNodeReference = useCallback((fromNodeId: string) => {
-        if (!referencePickerNodeId || referenceConnectedNodeIds?.has(fromNodeId)) return;
-        const source = nodesRef.current.find((node) => node.id === fromNodeId);
-        if (!source || !isCanvasReferenceNode(source, nodesRef.current)) return;
-        void commitCanvas([{ type: "connect_nodes", connection: { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId } }]);
-    }, [commitCanvas, nodesRef, referenceConnectedNodeIds, referencePickerNodeId]);
+        if (!referencePickerNodeId || !availableReferenceIds.has(fromNodeId)) return;
+        const pendingId = JSON.stringify([referencePickerNodeId, fromNodeId]);
+        if (pendingReferenceIds.current.has(pendingId)) return;
+        pendingReferenceIds.current.add(pendingId);
+        void commitCanvas([{ type: "connect_nodes", connection: { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId } }])
+            .finally(() => pendingReferenceIds.current.delete(pendingId)).catch(() => {});
+    }, [commitCanvas, availableReferenceIds, referencePickerNodeId]);
 
     useEffect(() => {
         if (!referencePickerNodeId) return;
@@ -1173,7 +1179,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             isFocusRelated={activeNodeId === node.id}
                             isConnectionTarget={connectionTargetNodeId === node.id}
                             isConnecting={Boolean(connectingParams)}
-                            referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) || !isCanvasReferenceNode(node, nodes) ? "disabled" : "available"}
+                            referenceSelectionState={!referenceConnectedNodeIds ? undefined : node.id === referencePickerNodeId ? "target" : referenceConnectedNodeIds.has(node.id) ? "connected" : availableReferenceIds.has(node.id) ? "available" : "disabled"}
                             showPanel={!fullscreenNode && !isNodeResizing && dialogNodeId === node.id && !selectionBox && !getNodeDefinition(node.type)?.hidePanel}
                             isGroupDropTarget={dropTargetGroupId === node.id}
                             pluginHost={pluginHost}
@@ -1216,7 +1222,10 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     ) : null}
                 </InfiniteCanvas>
 
-                {referencePickerNodeId ? <button type="button" className="absolute left-1/2 top-4 z-[90] -translate-x-1/2 rounded-full border px-4 py-2 text-sm font-medium shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border }} onClick={exitNodeReferenceSelection}>从画布选择参考 · ESC 返回输入框</button> : null}
+                {referencePickerNodeId ? <div className="absolute left-1/2 top-4 z-[90] flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border px-4 py-2 text-sm shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                    <span role="status">{availableReferenceIds.size ? "点击画布中的素材节点，可添加多项参考" : "没有更多可选素材，可先上传图片或从资产中插入"}</span>
+                    <button type="button" className="shrink-0 rounded-lg px-2 py-1 font-medium hover:opacity-70" onClick={exitNodeReferenceSelection}>完成 <kbd className="text-xs opacity-60">Esc</kbd></button>
+                </div> : null}
 
                 <CanvasHoverPreview node={hoverNodeId ? nodeById.get(hoverNodeId) ?? null : null} size={size} />
 
