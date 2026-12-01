@@ -81,7 +81,8 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel }: {
     };
     const addModels = (names: string[]) => {
         const current = useConfigStore.getState().config.channels.find((item) => item.id === channel.id)!;
-        onChange({ ...current, groups: current.groups.map((item) => item.id === groupId ? { ...item, models: [...item.models, ...names.filter((name) => !item.models.some((model) => model.name === name)).map(detectChannelModel)] } : item) });
+        const targetGroupId = groupId ?? (newChannel ? current.groups[0]?.id : undefined);
+        onChange({ ...current, groups: current.groups.map((item) => item.id === targetGroupId ? { ...item, models: [...item.models, ...names.filter((name) => !item.models.some((model) => model.name === name)).map(detectChannelModel)] } : item) });
         setSearch("");
     };
     const addManual = () => {
@@ -90,7 +91,9 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel }: {
         setManual("");
     };
     const fetchModels = async (trigger: HTMLButtonElement) => {
-        if (!channel.baseUrl || (!group?.apiKey && !group?.hasApiKey)) {
+        const currentChannel = useConfigStore.getState().config.channels.find((item) => item.id === channel.id);
+        const currentGroup = currentChannel?.groups.find((item) => item.id === groupId) ?? (newChannel ? currentChannel?.groups[0] : undefined);
+        if (!currentChannel?.baseUrl || (!currentGroup?.apiKey && !currentGroup?.hasApiKey)) {
             toast.error("请先填写渠道服务地址和此分组的 API Key", workbenchMessageOptions.error);
             return;
         }
@@ -100,7 +103,7 @@ export function ChannelEditorPanel({ channel, groupId, onChange, newChannel }: {
         setLoading(true);
         try {
             await channelWrites.flush();
-            const models = [...new Set(await channels.listModels(channel, group!, listFormat, controller.signal))];
+            const models = [...new Set(await channels.listModels(currentChannel, currentGroup, listFormat, controller.signal))];
             if (controller.signal.aborted) return;
             if (!models.length) {
                 toast.info("未获取到可用模型", workbenchMessageOptions.info);

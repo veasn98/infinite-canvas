@@ -6,6 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { RequestHandler } from "express";
 import { FsStorage } from "./storage/fs-storage.js";
 import { CanvasSession } from "./canvas/session.js";
+import type { WorkspacePathSettings } from "./server/storage.js";
 import { createCanvasHttpApp, mountEventSockets } from "./server/http.js";
 import { createStaticWeb } from "./server/web.js";
 import type { ServerConfig } from "./config.js";
@@ -14,7 +15,7 @@ import { logger } from "./utils/logger.js";
 export type WebHost = { middleware: RequestHandler; close: () => Promise<void> };
 export type LocalWeb = { directory: string } | { create: (http: Server) => Promise<WebHost> };
 
-export async function startLocalServer(options: { dataDirectory: string; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"] }) {
+export async function startLocalServer(options: { dataDirectory: string; workspacePath?: WorkspacePathSettings; web: LocalWeb; port: number; skipThirdPartyPlugins?: boolean; mcp?: ServerConfig["mcp"] }) {
     if ("directory" in options.web) await access(path.join(options.web.directory, "index.html"));
     const storage = await FsStorage.open(options.dataDirectory);
     const plugins = new PluginManager(storage, options.skipThirdPartyPlugins);
@@ -46,7 +47,7 @@ export async function startLocalServer(options: { dataDirectory: string; web: Lo
         await tasks.ready;
         const middleware = "directory" in options.web ? createStaticWeb(options.web.directory) : (web = await options.web.create(http)).middleware;
         const session = new CanvasSession();
-        http.on("request", createCanvasHttpApp(config, session, { storage, web: middleware, plugins, tasks }));
+        http.on("request", createCanvasHttpApp(config, session, { storage, workspacePath: options.workspacePath, web: middleware, plugins, tasks }));
         mountEventSockets(http, session, storage);
         await new Promise<void>((resolve, reject) => {
             http.once("error", reject);

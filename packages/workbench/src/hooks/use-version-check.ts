@@ -6,8 +6,8 @@ import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { APP_VERSION } from "@workbench/constant/env";
 import { parseChangelog, type ReleaseInfo } from "@workbench/lib/release";
 
-const latestVersionUrl = "https://raw.githubusercontent.com/basketikun/infinite-canvas/main/VERSION";
-const latestChangelogUrl = "https://raw.githubusercontent.com/basketikun/infinite-canvas/main/CHANGELOG.md";
+const latestVersionUrl = "https://raw.githubusercontent.com/veasn98/infinite-canvas/main/VERSION";
+const latestChangelogUrl = "https://raw.githubusercontent.com/veasn98/infinite-canvas/main/CHANGELOG.md";
 
 function readLocalReleases(): ReleaseInfo[] {
     return __APP_RELEASES__ || [];
@@ -40,7 +40,7 @@ export function useVersionCheck() {
             if (!response.ok) return false;
             const version = await response.text();
             signal.throwIfAborted();
-            setLatestVersion(version.trim() || currentVersion);
+            setLatestVersion(isNewerVersion(version, currentVersion) ? version.trim() : currentVersion);
             return true;
         } catch {
             return false;
@@ -55,8 +55,15 @@ export function useVersionCheck() {
                 if (!versionResponse.ok) throw new Error("版本读取失败");
                 if (!changelogResponse.ok) throw new Error("更新日志读取失败");
                 const [version, changelog] = await Promise.all([versionResponse.text(), changelogResponse.text()]);
-                setLatestVersion(version.trim() || currentVersion);
-                if (changelog.trim()) setReleases(parseChangelog(changelog));
+                setLatestVersion(isNewerVersion(version, currentVersion) ? version.trim() : currentVersion);
+                const remoteReleases = parseChangelog(changelog);
+                const localVersions = new Set(localReleases.map((release) => release.version));
+                setReleases([...localReleases, ...remoteReleases.filter((release) => !localVersions.has(release.version))]
+                    .sort((left, right) => {
+                        if (left.version === "Unreleased") return -1;
+                        if (right.version === "Unreleased") return 1;
+                        return Number(isNewerVersion(right.version, left.version)) - Number(isNewerVersion(left.version, right.version));
+                    }));
                 if (showMessage) toast.success("已获取最新版本信息", workbenchMessageOptions.success);
                 return true;
             } catch {

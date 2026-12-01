@@ -7,6 +7,8 @@ import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/gener
 import { clampVideoSeconds, computeVideoSize, inferVideoRatio, parseAspectRatio, parseVideoResolution, readVideoDimensions, VIDEO_SECONDS_MAX, VIDEO_SECONDS_MIN, videoRatioOptions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
 import { type AiConfig } from "@workbench/stores/use-config-store";
+import { GenerationPresetControls } from "./generation-preset-controls";
+import { videoPresetKeys } from "@workbench/stores/use-generation-preset-store";
 
 const videoModeOptions = [
     { value: "frames", label: "首尾帧模式" },
@@ -53,6 +55,7 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     return (
         <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
             {showTitle ? <div className="text-lg font-semibold">视频设置</div> : null}
+            <GenerationPresetControls kind="video" config={config} onApply={(values) => { for (const key of videoPresetKeys) if (values[key] !== undefined) onConfigChange(key, values[key]!); }} />
             <SettingGroup title="清晰度" color={theme.node.muted}>
                 <div className="grid grid-cols-4 gap-2.5">
                     {resolutionList.map((item) => (

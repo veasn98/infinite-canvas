@@ -2,7 +2,11 @@ import type { StorageEntry, StorageUsage } from "@infinite-canvas/shared/storage
 import type { StorageReference } from "@infinite-canvas/shared/resource-references";
 import type { ArchiveResource } from "@infinite-canvas/shared/work-archive";
 
+export type WorkspacePath = { current: string; saved: string; editable: boolean };
+
 export interface StorageInspectionAdapter {
+    workspacePath?(signal: AbortSignal): Promise<WorkspacePath | null>;
+    saveWorkspacePath?(directory: string, signal: AbortSignal): Promise<WorkspacePath>;
     /**
      * 读取当前存储的分类占用与空间信息。
      */

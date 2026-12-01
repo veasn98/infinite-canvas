@@ -4,6 +4,18 @@ import type { StorageInspectionAdapter } from "./runtime";
 
 export function createHttpStorageInspection(): StorageInspectionAdapter {
     return {
+        async workspacePath(signal) {
+            const response = await requestStorage("/api/storage-inspection/workspace-path", { signal }, true);
+            return response.ok ? response.json() : null;
+        },
+        async saveWorkspacePath(directory, signal) {
+            return (await requestStorage("/api/storage-inspection/workspace-path", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ directory }),
+                signal,
+            })).json();
+        },
         async usage() { return (await requestStorage("/api/storage-inspection")).json(); },
         async entries(category) { return (await requestStorage(`/api/storage-inspection/${encodeURIComponent(category)}`)).json(); },
         async references(resource, signal) {

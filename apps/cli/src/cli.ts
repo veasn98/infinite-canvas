@@ -1,36 +1,74 @@
 import { runPluginCommand } from "./plugins.js";
 import path from "node:path";
 import { homedir } from "node:os";
-import { readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import open from "open";
 import { startLocalServer, type LocalWeb } from "@infinite-canvas/server";
 import { startMcpServer } from "@infinite-canvas/server/server/mcp";
-import { DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
+import { CONFIG_DIR, DEFAULT_PORT, saveConfig } from "@infinite-canvas/server/config";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+
+const workspaceSettings = path.join(CONFIG_DIR, "workspace-path.txt");
+const defaultWorkspace = path.join(homedir(), ".infinite-canvas", "workspace");
+
+async function readWorkspacePath() {
+    try {
+        return (await readFile(workspaceSettings, "utf8")).trim() || defaultWorkspace;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return defaultWorkspace;
+        throw error;
+    }
+}
+
+async function saveWorkspacePath(directory: string) {
+    let resolved: string;
+    try {
+        const isLocalAbsolute = (value: string) => path.isAbsolute(value) &&
+            (process.platform !== "win32" || /^[a-z]:[\\/]/i.test(value));
+        if (!isLocalAbsolute(directory)) throw new Error();
+        resolved = await realpath(directory);
+        if (!isLocalAbsolute(resolved) || !(await stat(resolved)).isDirectory()) throw new Error();
+        await access(resolved, constants.R_OK | constants.W_OK);
+    } catch {
+        throw new StorageError("STORAGE_INVALID");
+    }
+    await mkdir(CONFIG_DIR, { recursive: true, mode: 0o700 });
+    const temporary = path.join(CONFIG_DIR, `workspace-path-${randomUUID()}.tmp`);
+    try {
+        await writeFile(temporary, resolved, { mode: 0o600, flag: "wx" });
+        await rename(temporary, workspaceSettings);
+    } finally {
+        await rm(temporary, { force: true });
+    }
+    return resolved;
+}
 
 export async function runCli(web: LocalWeb, entryUrl: string) {
     const desktop = process.env.INFINITE_CANVAS_DESKTOP_HOST === "1" && typeof process.send === "function";
     try {
         const { values, positionals } = parseArgs({
             allowPositionals: true,
-            options: { registry: { type: "string" }, "data-dir": { type: "string", default: path.join(homedir(), ".infinite-canvas", "workspace") }, port: { type: "string", default: String(DEFAULT_PORT) }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
+            options: { registry: { type: "string" }, "data-dir": { type: "string" }, port: { type: "string", default: String(DEFAULT_PORT) }, open: { type: "boolean" }, "skip-plugins": { type: "boolean" }, help: { type: "boolean", short: "h" }, debug: { type: "boolean" } },
         });
         if (values.help) {
             console.log("用法：infinite-canvas serve [--data-dir <目录>] [--port <端口>] [--open] [--skip-plugins]\n      infinite-canvas mcp\n      infinite-canvas plugin add|update|remove|enable|disable|list|registry\n\nserve 启动画布并把业务数据保存在目录中；mcp 连接已启动的服务。\n--skip-plugins 本次跳过第三方插件启动，保留数据和启用选择，可在插件设置中逐个重新启用。\n需要 Node.js 22 或更高版本。按 Ctrl+C 停止服务。");
         } else if (positionals[0] === "plugin") {
-            await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"]), values.registry);
+            await runPluginCommand(positionals.slice(1), path.resolve(values["data-dir"] ?? await readWorkspacePath()), values.registry);
         } else if (positionals.length === 1 && positionals[0] === "mcp") {
             await startMcpServer();
         } else if (positionals.length === 0 || positionals.length === 1 && positionals[0] === "serve") {
             const port = Number(values.port);
             if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("INVALID_PORT");
             const development = entryUrl.endsWith(".ts");
-            const dataDirectory = path.resolve(values["data-dir"]);
+            const dataDirectory = path.resolve(values["data-dir"] ?? await readWorkspacePath());
+            const workspacePath = values["data-dir"] === undefined ? { read: readWorkspacePath, save: saveWorkspacePath } : undefined;
             const mcp = development ? { command: process.execPath, args: ["--import", import.meta.resolve("tsx"), fileURLToPath(entryUrl), "mcp"] } : { command: process.execPath, args: [fileURLToPath(entryUrl), "mcp"] };
             const urlFile = path.join(dataDirectory, ".canvas.url");
-            const service = await startLocalServer({ dataDirectory, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined }).catch(async (error) => {
+            const service = await startLocalServer({ dataDirectory, workspacePath, web, port, skipThirdPartyPlugins: values["skip-plugins"], mcp: development ? mcp : undefined }).catch(async (error) => {
                 // 同一目录已有服务在运行时直接复用它，不再启动第二个进程。
                 if (desktop || !(error instanceof StorageError && error.code === "WORKSPACE_LOCKED")) throw error;
                 const url = await readFile(urlFile, "utf8").catch(() => "");

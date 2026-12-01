@@ -34,7 +34,22 @@ function assetCollection(collection: string) {
     return collection;
 }
 
-export function mountStorage(app: Express, storage: FsStorage) {
+export type WorkspacePathSettings = {
+    read(): Promise<string>;
+    save(directory: string): Promise<string>;
+};
+
+export function mountStorage(app: Express, storage: FsStorage, workspacePath?: WorkspacePathSettings) {
+    app.get("/api/storage-inspection/workspace-path", async (_req, res) => {
+        res.json({ current: storage.directory, saved: workspacePath ? await workspacePath.read() : storage.directory, editable: Boolean(workspacePath) });
+    });
+    if (workspacePath) {
+        app.post("/api/storage-inspection/workspace-path", express.json(), async (req, res) => {
+            const input = z.object({ directory: z.string().trim().min(1) }).strict().safeParse(req.body);
+            if (!input.success) throw new StorageError("STORAGE_INVALID");
+            res.json({ current: storage.directory, saved: await workspacePath.save(input.data.directory), editable: true });
+        });
+    }
     app.post("/api/archive/install", async (req, res) => {
         const clientId = req.headers["x-canvas-client-id"];
         if (typeof clientId !== "string") throw new StorageError("STORAGE_INVALID");

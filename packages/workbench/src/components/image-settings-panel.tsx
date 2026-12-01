@@ -7,6 +7,8 @@ import { normalizeGenerationOptions, visibleOptions } from "@workbench/lib/gener
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaRatioOptions, mediaScaleOptions, parseAspectRatio, readMediaDimensions } from "@workbench/lib/media-size";
 import { ArrowLeftRight } from "lucide-react";
 import type { AiConfig } from "@workbench/stores/use-config-store";
+import { GenerationPresetControls } from "./generation-preset-controls";
+import { imagePresetKeys } from "@workbench/stores/use-generation-preset-store";
 
 export const imageQualityOptions = [
     { value: "auto", label: "自动" },
@@ -70,6 +72,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
             }}
         >
             {showTitle ? <div className="text-lg font-semibold">图像设置</div> : null}
+            <GenerationPresetControls kind="image" config={config} fixedRatio={Boolean(fixedRatio)} onApply={(values) => { for (const key of imagePresetKeys) if (values[key] !== undefined) onConfigChange(key, values[key]!); }} />
             <div className="space-y-2.5">
                 <SettingTitle color={theme.node.muted}>质量</SettingTitle>
                 <div className="grid grid-cols-3 gap-2.5 @min-[22rem]:grid-cols-6">

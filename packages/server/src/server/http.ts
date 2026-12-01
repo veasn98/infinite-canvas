@@ -6,7 +6,7 @@ import type { Server } from "node:http";
 import { WebSocketServer } from "ws";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import type { FsStorage } from "../storage/fs-storage.js";
-import { mountStorage, watchStorage } from "./storage.js";
+import { mountStorage, watchStorage, type WorkspacePathSettings } from "./storage.js";
 import { mountModels } from "./models.js";
 import { requestSignal } from "./request-signal.js";
 import { mountNetwork } from "./network.js";
@@ -19,7 +19,7 @@ import { logger } from "../utils/logger.js";
 import { createCanvasMcpServer } from "./mcp.js";
 import { canvasToolError } from "@infinite-canvas/shared/canvas/tools/errors";
 
-export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: FsStorage; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager }) {
+export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession, options?: { storage: FsStorage; workspacePath?: WorkspacePathSettings; tasks?: ModelTasks; web?: RequestHandler; plugins?: PluginManager }) {
     const app = express();
     app.disable("x-powered-by");
     app.use((req, res, next) => {
@@ -40,7 +40,7 @@ export function createCanvasHttpApp(config: ServerConfig, session: CanvasSession
         if (protectedRoute && !sameOrigin) return void res.sendStatus(403);
         next();
     });
-    if (options) mountStorage(app, options.storage);
+    if (options) mountStorage(app, options.storage, options.workspacePath);
     if (options) mountNetwork(app);
     app.use(["/api/models", "/api/channels", "/api/workspace-config"], express.json({ limit: Infinity }));
     app.use(express.json({ limit: "30mb" }));

@@ -9,12 +9,14 @@ import { updateChannels, channelWrites, useConfigStore, type AiConfig } from "@w
 import { workspaceConfigWrites, saveWorkspaceConfig } from "@workbench/stores/use-workspace-config-store";
 import { usePromptSourceStore, type PromptSourceSchedule } from "@workbench/stores/use-prompt-source-store";
 import type { PromptSource } from "@workbench/services/api/prompt-source-presets";
+import { useGenerationPresetStore, type GenerationPreset } from "@workbench/stores/use-generation-preset-store";
 
 type AppConfigFile = {
     app: "infinite-canvas";
     version: 7;
     exportedAt: string;
     config: AiConfig;
+    generationPresets?: GenerationPreset[];
     callScripts: { scripts: CallScript[]; removedBuiltinIds: string[] };
     syncConnections: WorkspaceConfig["syncConnections"];
     objectStorage: ObjectStorageConfig;
@@ -25,12 +27,13 @@ type AppConfigFile = {
 };
 
 export async function exportAppConfig() {
+    await useGenerationPresetStore.persist.rehydrate();
     await Promise.all([callScriptsSaved, channelWrites.flush(), workspaceConfigWrites.flush()]);
     const { config } = useConfigStore.getState();
     const { syncConnections, objectStorage } = await workspaceConfig.load() ?? defaultWorkspaceConfig;
     const { sources, schedule } = usePromptSourceStore.getState();
     const { scripts, removedBuiltinIds } = useCallScriptStore.getState();
-    const data: AppConfigFile = { app: "infinite-canvas", version: 7, exportedAt: new Date().toISOString(), config, callScripts: { scripts, removedBuiltinIds }, syncConnections, objectStorage, promptSources: { sources, schedule } };
+    const data: AppConfigFile = { app: "infinite-canvas", version: 7, exportedAt: new Date().toISOString(), config, generationPresets: useGenerationPresetStore.getState().presets, callScripts: { scripts, removedBuiltinIds }, syncConnections, objectStorage, promptSources: { sources, schedule } };
     saveAs(new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" }), "infinite-canvas-config.json");
 }
 
@@ -57,4 +60,8 @@ export async function importAppConfig(file: File) {
     await saveWorkspaceConfig(workspace.data);
     useConfigStore.setState({ config: { ...config, channels: useConfigStore.getState().config.channels } });
     usePromptSourceStore.getState().saveConfig(data.promptSources);
+    if (Array.isArray(data.generationPresets)) {
+        await useGenerationPresetStore.persist.rehydrate();
+        useGenerationPresetStore.setState({ presets: data.generationPresets.filter((item) => item && typeof item.id === "string" && typeof item.name === "string" && (item.kind === "image" || item.kind === "video") && item.values && typeof item.values === "object") });
+    }
 }

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import type { StorageUsage } from "@infinite-canvas/shared/storage-inspection";
-import { storageInspection } from "@workbench/services/storage-inspection/runtime";
+import { storageInspection, type WorkspacePath } from "@workbench/services/storage-inspection/runtime";
 import { formatStorageBytes } from "@workbench/lib/local-storage-utils";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { ChannelRemoveConfirmation } from "./channel-remove-confirmation";
@@ -19,6 +19,37 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
     const [usage, setUsage] = useState<StorageUsage | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [workspacePath, setWorkspacePath] = useState<WorkspacePath | null>(null);
+    const [directory, setDirectory] = useState("");
+    const [savingDirectory, setSavingDirectory] = useState(false);
+    const [directoryError, setDirectoryError] = useState("");
+
+    useEffect(() => {
+        void storageInspection.workspacePath?.(signal).then((result) => {
+            if (signal.aborted || !result) return;
+            setWorkspacePath(result);
+            setDirectory(result.saved);
+        }).catch((reason) => {
+            if (!signal.aborted) console.error("读取本地数据路径失败", reason);
+        });
+    }, [signal]);
+
+    async function saveDirectory() {
+        if (!storageInspection.saveWorkspacePath || savingDirectory) return;
+        setSavingDirectory(true);
+        setDirectoryError("");
+        try {
+            const result = await storageInspection.saveWorkspacePath(directory.trim(), signal);
+            if (signal.aborted) return;
+            setWorkspacePath(result);
+            setDirectory(result.saved);
+        } catch {
+            if (!signal.aborted) setDirectoryError("无法保存，请检查路径是否指向已有且可写的本地文件夹。");
+        } finally {
+            if (!signal.aborted) setSavingDirectory(false);
+        }
+    }
+
     const reading = useRef<AbortSignal | null>(null);
 
     const refresh = useCallback(async () => {
@@ -70,6 +101,24 @@ export function ConfigLocalStorage({ signal }: { signal: AbortSignal }) {
 
     return (
         <div className="storage-overview settings-network generation-workspace-controls space-y-4" aria-busy={loading}>
+            {workspacePath && (
+                <section className="space-y-2 rounded-xl border border-(--storage-line) p-5 sm:p-6">
+                    <label htmlFor="local-workspace-path" className="block text-sm font-semibold">本地数据路径</label>
+                    <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveDirectory();
+                    }}>
+                        <input id="local-workspace-path" type="text" value={directory} onChange={(event) => setDirectory(event.target.value)}
+                            readOnly={!workspacePath.editable} disabled={savingDirectory} spellCheck={false}
+                            className="min-w-48 flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm" />
+                        {workspacePath.editable && <Button type="submit" disabled={savingDirectory || !directory.trim() || directory.trim() === workspacePath.saved}>保存路径</Button>}
+                    </form>
+                    <p className="text-xs text-muted-foreground">当前使用：{workspacePath.current}</p>
+                    {workspacePath.editable && <p className="text-xs text-muted-foreground">保存后重启生效。已有数据保留在原目录。</p>}
+                    {workspacePath.current !== workspacePath.saved && <p role="status" className="text-sm">路径已保存，等待重启。</p>}
+                    {directoryError && <p role="alert" className="text-sm text-destructive">{directoryError}</p>}
+                </section>
+            )}
             {error && <div role="alert" className="storage-usage-error flex items-center gap-2 rounded-lg border px-3 py-2 text-sm"><CircleAlert aria-hidden className="size-4 shrink-0" />{error}</div>}
             {!usage && loading ? (
                 <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-2 text-sm"><LoaderCircle aria-hidden className="size-5 animate-spin" />正在统计存储用量</div>
