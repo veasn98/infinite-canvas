@@ -581,8 +581,9 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         if (pendingReferenceIds.current.has(pendingId)) return;
         pendingReferenceIds.current.add(pendingId);
         void commitCanvas([{ type: "connect_nodes", connection: { id: nanoid(), fromNodeId, toNodeId: referencePickerNodeId } }])
+            .then(() => { if (!session.signal.aborted) exitNodeReferenceSelection(); })
             .finally(() => pendingReferenceIds.current.delete(pendingId)).catch(() => {});
-    }, [commitCanvas, availableReferenceIds, referencePickerNodeId]);
+    }, [commitCanvas, availableReferenceIds, referencePickerNodeId, exitNodeReferenceSelection, session]);
 
     useEffect(() => {
         if (!referencePickerNodeId) return;
@@ -1137,7 +1138,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     onCanvasMouseDown={(event) => {
                         if (!referencePickerNodeId) handleCanvasMouseDown(event);
                     }}
-                    onCanvasDeselect={referencePickerNodeId ? undefined : deselectCanvas}
+                    onCanvasDeselect={referencePickerNodeId ? exitNodeReferenceSelection : deselectCanvas}
                     onCanvasDoubleClick={(event) => {
                         if (referencePickerNodeId) return;
                         setContextMenu(null);
@@ -1222,10 +1223,6 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     ) : null}
                 </InfiniteCanvas>
 
-                {referencePickerNodeId ? <div className="absolute left-1/2 top-4 z-[90] flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-2xl border px-4 py-2 text-sm shadow-lg backdrop-blur" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
-                    <span role="status">{availableReferenceIds.size ? "点击画布中的素材节点，可添加多项参考" : "没有更多可选素材，可先上传图片或从资产中插入"}</span>
-                    <button type="button" className="shrink-0 rounded-lg px-2 py-1 font-medium hover:opacity-70" onClick={exitNodeReferenceSelection}>完成 <kbd className="text-xs opacity-60">Esc</kbd></button>
-                </div> : null}
 
                 <CanvasHoverPreview node={hoverNodeId ? nodeById.get(hoverNodeId) ?? null : null} size={size} />
 

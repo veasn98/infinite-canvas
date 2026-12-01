@@ -15,7 +15,11 @@ import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
 import { prepareImage } from "./canvas-session-media";
 
-type MediaImportInput = { files: File[] } & ({ position: Position; nodeId?: string; sourceNodeId?: never } | { sourceNodeId: string; nodeId?: never; position?: never });
+type MediaImportInput = { files: File[] } & (
+    | { position: Position; nodeId?: string; sourceNodeId?: never; referenceTargetId?: never }
+    | { sourceNodeId: string; nodeId?: never; position?: never; referenceTargetId?: never }
+    | { referenceTargetId: string; nodeId?: never; position?: never; sourceNodeId?: never }
+);
 
 export function registerCanvasMediaImport(session: CanvasSession, requests: Map<string, CanvasGenerationRequest>) {
     const target = (nodeId: string | undefined, context: CommandContext) => {
@@ -28,8 +32,8 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
     const contribution: PluginCommand<MediaImportInput, CanvasSnapshot> = {
         command: canvasImportMedia,
         title: "导入媒体文件",
-        run: async ({ position, nodeId, sourceNodeId, files: input }, context) => {
-            const anchorId = sourceNodeId ?? nodeId;
+        run: async ({ position, nodeId, sourceNodeId, referenceTargetId, files: input }, context) => {
+            const anchorId = referenceTargetId ?? sourceNodeId ?? nodeId;
             const original = target(anchorId, context);
             const files = input.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/") || isAudioFile(file));
             if (!files.length) throw new PluginError("PLUGIN_NOT_FOUND");
@@ -69,6 +73,9 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 const replaced = target(nodeId, context);
                 const current = canvas.getSnapshot();
                 const source = target(sourceNodeId, context);
+                const referenceTarget = target(referenceTargetId, context);
+                const priorInputs = new Set(current.connections.filter(edge => edge.toNodeId === referenceTargetId).map(edge => edge.fromNodeId));
+                let inputY = referenceTarget && current.nodes.reduce((y, node) => priorInputs.has(node.id) ? Math.max(y, node.position.y + node.height + 32) : y, referenceTarget.position.y);
                 const priorOutputs = new Set(current.connections.filter(edge => edge.fromNodeId === sourceNodeId).map(edge => edge.toNodeId));
                 let outputY = source && current.nodes.reduce((y, node) => priorOutputs.has(node.id) ? Math.max(y, node.position.y + node.height + 32) : y, source.position.y);
                 const imported: CanvasNodeData[] = results.map((result, index) => {
@@ -87,6 +94,11 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                         outputY = output.position.y + media.height + 32;
                         return output;
                     }
+                    if (referenceTarget) {
+                        const reference = { ...media, id: nanoid(), position: { x: referenceTarget.position.x - media.width - 32, y: inputY! } };
+                        inputY = reference.position.y + media.height + 32;
+                        return reference;
+                    }
                     return {
                         ...media,
                         id: nanoid(),
@@ -96,15 +108,20 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 const added = replaced ? imported.slice(1) : imported;
                 const graph = {
                     nodes: [...current.nodes.map((node) => node.id === nodeId ? imported[0] : node), ...added],
-                    connections: source ? [...current.connections, ...added.map(node => ({ id: nanoid(), fromNodeId: source.id, toNodeId: node.id }))] : current.connections,
+                    connections: [
+                        ...current.connections,
+                        ...added.flatMap(node => source
+                            ? [{ id: nanoid(), fromNodeId: source.id, toNodeId: node.id }]
+                            : referenceTarget ? [{ id: nanoid(), fromNodeId: node.id, toNodeId: referenceTarget.id }] : []),
+                    ],
                 } as CanvasGraph;
                 unsubscribe?.();
-                commitHostTransaction(canvas, [{ type: "replace_graph", graph }], source ? undefined : { selection: { nodeIds: [imported[imported.length - 1].id], connectionId: null } });
+                commitHostTransaction(canvas, [{ type: "replace_graph", graph }], source || referenceTarget ? undefined : { selection: { nodeIds: [imported[imported.length - 1].id], connectionId: null } });
                 await session.flush();
                 signal.throwIfAborted();
                 const panel = added.findLast((node) => node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video);
                 const latest = canvas.getSnapshot();
-                if (!source && panel && latest.selection.nodeIds.length === 1 && latest.selection.nodeIds[0] === imported.at(-1)!.id &&
+                if (!source && !referenceTarget && panel && latest.selection.nodeIds.length === 1 && latest.selection.nodeIds[0] === imported.at(-1)!.id &&
                     latest.nodes.some((node) => node.id === panel.id && node.type === panel.type && node.metadata?.storageKey === panel.metadata?.storageKey)) {
                     await executeCommand(nodeOpenPanel, { nodeId: panel.id }, { scope: context.scope, signal, session });
                 }

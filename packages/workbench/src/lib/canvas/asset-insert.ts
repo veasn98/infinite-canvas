@@ -5,6 +5,7 @@ import { canvasInsertAsset, commands, nodeOpenPanel } from "@infinite-canvas/plu
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { PluginError } from "@infinite-canvas/shared/plugins";
+import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { createCanvasNode } from "./canvas-node-factory";
@@ -12,10 +13,10 @@ import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
 
 export function registerCanvasAssetInsert(session: CanvasSession) {
-    const contribution: PluginCommand<{ asset: CanvasAssetInput; position: Position }, CanvasSnapshot> = {
+    const contribution: PluginCommand<{ asset: CanvasAssetInput; position: Position; referenceTargetId?: string }, CanvasSnapshot> = {
         command: canvasInsertAsset,
         title: "插入素材",
-        run: async ({ asset, position }, context) => {
+        run: async ({ asset, position, referenceTargetId }, context) => {
             context.signal.throwIfAborted();
             if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
             const canvas = context.canvas;
@@ -39,10 +40,18 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                     metadata: { content: asset.url, storageKey: asset.storageKey, status: "success", naturalWidth: asset.width, naturalHeight: asset.height, bytes: asset.bytes, mimeType: asset.mimeType, ...(asset.kind === "image" ? { prompt: asset.title } : {}) },
                 };
             }
-            const commit = () => commitHostTransaction(canvas, [{ type: "add_node", node }], { selection: { nodeIds: [node.id], connectionId: null } });
-            commit();
+            const ops: CanvasDocumentOp[] = [{ type: "add_node", node }];
+            if (referenceTargetId !== undefined) {
+                const target = canvas.getNodes().find((item) => item.id === referenceTargetId);
+                if (!target) throw new PluginError("PLUGIN_NOT_FOUND");
+                const inputs = new Set(canvas.getSnapshot().connections.filter((edge) => edge.toNodeId === target.id).map((edge) => edge.fromNodeId));
+                const y = canvas.getNodes().reduce((top, item) => inputs.has(item.id) ? Math.max(top, item.position.y + item.height + 32) : top, target.position.y);
+                node.position = { x: target.position.x - node.width - 32, y };
+                ops.push({ type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: target.id } });
+            }
+            commitHostTransaction(canvas, ops, referenceTargetId === undefined ? { selection: { nodeIds: [node.id], connectionId: null } } : undefined);
             signal.throwIfAborted();
-            if (asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });
+            if (referenceTargetId === undefined && asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });
             signal.throwIfAborted();
             return canvas.getSnapshot();
         },
