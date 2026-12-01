@@ -1,6 +1,6 @@
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { nanoid } from "nanoid";
-import type { CanvasAssetInput, CanvasSnapshot, PluginCommand } from "@infinite-canvas/plugin-sdk";
+import type { CanvasAssetInput, CanvasSnapshot, PluginCommand, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset, commands, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
@@ -11,6 +11,26 @@ import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { createCanvasNode } from "./canvas-node-factory";
 import { fitNodeSize } from "./canvas-node-size";
 import type { CanvasSession } from "./canvas-session";
+
+function nearestAssetPosition(node: CanvasNodeData, nodes: readonly ReadonlyCanvasNode[]) {
+    const { x, y } = node.position;
+    const { width, height } = node;
+    const gap = 96;
+    const obstacles = nodes.filter((item) => item.type !== CanvasNodeType.Group);
+    const isClear = (point: Position) => obstacles.every((item) =>
+        point.x + width + gap <= item.position.x || point.x >= item.position.x + item.width + gap ||
+        point.y + height + gap <= item.position.y || point.y >= item.position.y + item.height + gap);
+    if (isClear(node.position)) return node.position;
+    const candidates = obstacles.flatMap((item) => {
+        const left = item.position.x - width - gap;
+        const right = item.position.x + item.width + gap;
+        const top = item.position.y - height - gap;
+        const bottom = item.position.y + item.height + gap;
+        return [{ x: left, y }, { x: right, y }, { x, y: top }, { x, y: bottom },
+            { x: left, y: top }, { x: right, y: top }, { x: left, y: bottom }, { x: right, y: bottom }];
+    });
+    return candidates.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y)).find(isClear) ?? node.position;
+}
 
 export function registerCanvasAssetInsert(session: CanvasSession) {
     const contribution: PluginCommand<{ asset: CanvasAssetInput; position: Position; referenceTargetId?: string }, CanvasSnapshot> = {
@@ -49,6 +69,7 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
                 node.position = { x: target.position.x - node.width - 32, y };
                 ops.push({ type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: target.id } });
             }
+            node.position = nearestAssetPosition(node, canvas.getNodes());
             commitHostTransaction(canvas, ops, referenceTargetId === undefined ? { selection: { nodeIds: [node.id], connectionId: null } } : undefined);
             signal.throwIfAborted();
             if (referenceTargetId === undefined && asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });

@@ -28,6 +28,11 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
     const [keyword, setKeyword] = useState("");
     const [folderId, setFolderId] = useState(allAssetsFolderId);
     const [uploading, setUploading] = useState(false);
+    const [batch, setBatch] = useState(false);
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [adding, setAdding] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const selectedAssets = assets.filter((asset) => selected.has(asset.id));
     const fileInputRef = useRef<HTMLInputElement>(null);
     const query = keyword.trim().toLowerCase();
     const counts = useMemo(() => assetFolderTreeCounts(assets, folders), [assets, folders]);
@@ -81,10 +86,19 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             }
         }
     };
-    const insertAsset = async (asset: Asset) => {
+    const insertAssets = async (items: Asset[]) => {
         if (ctx.signal.aborted) return;
-        try { await ctx.commands.execute(canvasInsertAsset, { asset: toCanvasAssetInput(asset), position: view.getCenter() }, { scope: ctx.scope }); }
+        setAdding(true);
+        try {
+            const position = view.getCenter();
+            for (const asset of items) {
+                ctx.signal.throwIfAborted();
+                await ctx.commands.execute(canvasInsertAsset, { asset: toCanvasAssetInput(asset), position }, { scope: ctx.scope });
+                setSelected((current) => new Set([...current].filter((id) => id !== asset.id)));
+            }
+        }
         catch (error) { if (!ctx.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); }
+        finally { setAdding(false); }
     };
 
     return <div className="flex h-full flex-col">
@@ -93,6 +107,22 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             <button type="button" disabled={uploading} onClick={() => { if (!ctx.signal.aborted) fileInputRef.current?.click(); }} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10" style={{ color: theme.node.text }}><Plus className="size-3.5" />添加</button>
             <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" multiple className="hidden" onChange={(event) => void handleFiles(event.target.files)} />
         </div>
+        <div className="flex flex-wrap gap-1 px-3 pb-2">
+            <Button type="button" size="xs" variant="ghost" disabled={adding} onClick={() => { setBatch(!batch); setSelected(new Set()); setConfirmDelete(false); }}>{batch ? "退出批量选择" : "批量选择"}</Button>
+            {batch && <>
+                <Button type="button" size="xs" disabled={adding || !selectedAssets.length} onClick={() => void insertAssets(selectedAssets)}>添加到画布{selectedAssets.length ? `（${selectedAssets.length}）` : ""}</Button>
+                <Button type="button" size="xs" variant="ghost" disabled={adding || !selectedAssets.length} onClick={() => setConfirmDelete(true)}>删除</Button>
+            </>}
+        </div>
+        {confirmDelete && <div className="flex flex-wrap items-center gap-1 px-3 pb-2 text-xs">
+            <span>删除选中的 {selectedAssets.length} 个资产？</span>
+            <Button type="button" size="xs" variant="destructive" onClick={() => {
+                useAssetStore.getState().removeAssets(selected);
+                setSelected(new Set());
+                setConfirmDelete(false);
+            }}>确认删除</Button>
+            <Button type="button" size="xs" variant="ghost" onClick={() => setConfirmDelete(false)}>取消</Button>
+        </div>}
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
             {folderId !== allAssetsFolderId ? <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1 pt-0.5 text-[11px] opacity-70">
                 <button type="button" className="transition hover:opacity-100" onClick={() => openFolder(allAssetsFolderId)}>全部资产</button>
@@ -104,7 +134,17 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             {currentFolders.length ? <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 px-1 pb-2 pt-1">{currentFolders.map((folder) => <button key={folder.id} type="button" onClick={() => openFolder(folder.id)} className="relative flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center transition hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel, color: theme.node.text }}>
                 <span className="absolute right-2 top-1.5 text-[11px] opacity-50">{counts.get(folder.id) ?? 0} 项</span><Folder className="size-5 opacity-60" /><span className="w-full truncate text-xs font-semibold">{folder.name}</span>
             </button>)}</div> : null}
-            {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{filtered.map((asset) => <AssetCard key={asset.id} asset={asset} onInsert={() => void insertAsset(asset)} onRemove={() => {
+            {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{filtered.map((asset) => batch ? (
+                <button key={asset.id} type="button" aria-label={asset.title} aria-pressed={selected.has(asset.id)} disabled={adding} className="group relative aspect-square overflow-hidden rounded-xl border aria-pressed:ring-2 aria-pressed:ring-primary" onClick={() => {
+                    setConfirmDelete(false);
+                    setSelected((current) => {
+                        const next = new Set(current);
+                        if (next.has(asset.id)) next.delete(asset.id);
+                        else next.add(asset.id);
+                        return next;
+                    });
+                }}><AssetCover asset={asset} /></button>
+            ) : <AssetCard key={asset.id} asset={asset} onInsert={() => { if (!adding) void insertAssets([asset]); }} onRemove={() => {
                 if (ctx.signal.aborted) return;
                 removeAsset(asset.id);
                 toast.success("资产已移除", workbenchMessageOptions.success);

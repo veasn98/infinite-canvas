@@ -27,6 +27,7 @@ type AssetStore = {
     addAsset: (asset: Omit<Asset, "id" | "createdAt" | "updatedAt">) => string;
     updateAsset: (id: string, patch: Partial<Omit<Asset, "id" | "createdAt">>) => void;
     removeAsset: (id: string) => void;
+    removeAssets: (ids: ReadonlySet<string>) => void;
     addFolder: (name: string, parentId: string | null) => string;
     updateFolder: (id: string, patch: { name?: string; parentId?: string | null }) => void;
     removeFolder: (id: string) => void;
@@ -220,6 +221,10 @@ export const useAssetStore = create<AssetStore>()(
             removeAsset: (id) => {
                 assertAssetsLoaded();
                 set((state) => ({ assets: state.assets.filter((asset) => asset.id !== id) }));
+            },
+            removeAssets: (ids) => {
+                assertAssetsLoaded();
+                set((state) => ({ assets: state.assets.filter((asset) => !ids.has(asset.id)) }));
             },
             addFolder: (name, parentId) => {
                 assertAssetsLoaded();

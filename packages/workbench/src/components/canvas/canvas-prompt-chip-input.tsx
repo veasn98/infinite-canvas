@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ImagePreview } from "@workbench/components/ui/image-preview-group";
@@ -19,6 +19,7 @@ type Props = {
     className?: string;
     style?: CSSProperties;
     placeholder?: string;
+    mentionTriggerRef?: import("react").Ref<{ openMention: () => void }>;
 };
 
 type MentionState = {
@@ -32,7 +33,7 @@ type Token =
 
 // Prompt-panel contentEditable input: @ references embed thumbnail chips instead of plain label text.
 // Serialization converts chips back to reference labels so the generated value matches the former textarea semantics.
-export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder }: Props) {
+export function CanvasPromptChipInput({ value, references, onChange, onSubmit, className, style, placeholder, mentionTriggerRef }: Props) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
@@ -137,6 +138,28 @@ export function CanvasPromptChipInput({ value, references, onChange, onSubmit, c
     };
 
     const showPlaceholder = !value.trim();
+
+    useImperativeHandle(mentionTriggerRef, () => ({
+        openMention() {
+            const editor = editorRef.current;
+            if (!editor) return;
+            editor.focus();
+            const selection = window.getSelection();
+            if (!selection?.anchorNode || !editor.contains(selection.anchorNode)) placeCaretAtEnd(editor);
+            if (!/@([^\s@]*)$/.test(textBeforeCaret())) {
+                const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+                if (!range) return;
+                range.collapse(false);
+                const marker = document.createTextNode("@");
+                range.insertNode(marker);
+                range.setStartAfter(marker);
+                range.collapse(true);
+                selection?.removeAllRanges();
+                selection?.addRange(range);
+            }
+            syncFromEditor();
+        },
+    }));
 
     return (
         <div className="relative w-full">

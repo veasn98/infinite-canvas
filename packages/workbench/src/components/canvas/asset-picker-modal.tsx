@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ChevronRight, Folder, Music2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { CanvasDialog } from "./canvas-dialog";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
 import { ListPagination } from "@workbench/components/ui/list-pagination";
@@ -23,7 +24,7 @@ type Props = {
     onClose: () => void;
 };
 
-type PickAsset = (asset: Asset) => Promise<void>;
+type PickAsset = (assets: Asset[], onAdded: (id: string) => void) => Promise<void>;
 
 export function AssetPickerModal({ open, parentSignal, onInsert, onClose }: Props) {
     const current = useRef<AbortController | null>(null);
@@ -43,7 +44,7 @@ export function AssetPickerModal({ open, parentSignal, onInsert, onClose }: Prop
             if (current.current === controller) current.current = null;
         };
     }, [open, parentSignal]);
-    const insert: PickAsset = async (asset) => {
+    const insert: PickAsset = async (assets, onAdded) => {
         if (!open || !view || view.parentSignal !== parentSignal || view.controller.signal.aborted) return;
         const { controller } = view;
         pending.current?.abort();
@@ -51,8 +52,12 @@ export function AssetPickerModal({ open, parentSignal, onInsert, onClose }: Prop
         pending.current = choice;
         const signal = AbortSignal.any([controller.signal, choice.signal]);
         try {
-            const accepted = await onInsert(toCanvasAssetInput(asset), signal);
-            if (accepted === false || signal.aborted || current.current !== controller) return;
+            for (const asset of assets) {
+                signal.throwIfAborted();
+                const accepted = await onInsert(toCanvasAssetInput(asset), signal);
+                if (accepted === false || signal.aborted || current.current !== controller) return;
+                onAdded(asset.id);
+            }
             controller.abort();
             onClose();
         } catch (error) {
@@ -72,15 +77,16 @@ const PAGE_SIZE = 8;
 
 const kindOptions = ["all", "text", "image", "video", "audio"];
 
-function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
+function PickerCard({ asset, onPick, selected }: { asset: Asset; onPick: () => void; selected?: boolean }) {
     const [failed, setFailed] = useState<string>();
     const { title, kind } = asset;
     const cover = assetCoverUrl(asset);
     return (
         <button
             type="button"
-            className="group relative cursor-pointer overflow-hidden rounded-lg border border-stone-200 bg-white text-left transition hover:border-stone-400 hover:shadow-md dark:border-stone-700 dark:bg-stone-900 dark:hover:border-stone-500"
-            onClick={() => void onPick(asset)}
+            className={cn("group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left transition hover:border-foreground/50", selected && "ring-2 ring-primary")}
+            aria-pressed={selected}
+            onClick={onPick}
         >
             {cover && cover !== failed ? (
                 <img src={cover} alt={title} onError={() => setFailed(cover)} className="aspect-[4/3] w-full object-cover" />
@@ -93,7 +99,7 @@ function PickerCard({ asset, onPick }: { asset: Asset; onPick: PickAsset }) {
                     <span className="shrink-0 rounded border border-border bg-muted px-1.5 text-[10px]">{assetKindLabels[kind]}</span>
                 </div>
             </div>
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-stone-950/0 text-sm font-medium text-white opacity-0 transition group-hover:bg-stone-950/55 group-hover:opacity-100">插入</div>
+            {selected === undefined && <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-stone-950/0 text-sm font-medium text-white opacity-0 transition group-hover:bg-stone-950/55 group-hover:opacity-100">插入</div>}
         </button>
     );
 }
@@ -107,6 +113,29 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     const [kindFilter, setKindFilter] = useState("all");
     const [folder, setFolder] = useState<string>(allAssetsFolderId);
     const [page, setPage] = useState(1);
+    const [batch, setBatch] = useState(false);
+    const [selected, setSelected] = useState<Set<string>>(new Set());
+    const [busy, setBusy] = useState(false);
+    const [confirmDelete, setConfirmDelete] = useState(false);
+    const selectedAssets = assets.filter((asset) => selected.has(asset.id));
+    const clearSelection = () => { setSelected(new Set()); setConfirmDelete(false); };
+    const toggle = (id: string) => {
+        setConfirmDelete(false);
+        setSelected((current) => {
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+    const insertAssets = async (items: Asset[]) => {
+        setBusy(true);
+        try {
+            await onInsert(items, (id) => setSelected((current) => new Set([...current].filter((item) => item !== id))));
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const valid = useMemo(() => assets.filter((asset) => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
     const counts = useMemo(() => assetFolderTreeCounts(valid, folders), [valid, folders]);
@@ -145,6 +174,11 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     return (
         <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setBatch(!batch); clearSelection(); }}>{batch ? "退出批量选择" : "批量选择"}</Button>
+                {batch && <>
+                    <Button type="button" size="sm" disabled={busy || !selectedAssets.length} onClick={() => void insertAssets(selectedAssets)}>添加到画布{selectedAssets.length ? `（${selectedAssets.length}）` : ""}</Button>
+                    <Button type="button" size="sm" variant="outline" disabled={busy || !selectedAssets.length} onClick={() => setConfirmDelete(true)}>删除</Button>
+                </>}
                 <label className="relative flex w-56 max-w-full items-center">
                     <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted-foreground" />
                     <Input aria-label="搜索资产" className="h-7 pl-7 pr-7 text-sm" placeholder="搜索资产" value={keyword} onChange={(event) => { setPage(1); setKeyword(event.target.value); }} />
@@ -159,6 +193,14 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
                     ))}
                 </div>
             </div>
+            {confirmDelete && <div className="flex items-center gap-2 text-sm">
+                <span>删除选中的 {selectedAssets.length} 个资产？</span>
+                <Button type="button" size="sm" variant="destructive" onClick={() => {
+                    useAssetStore.getState().removeAssets(selected);
+                    clearSelection();
+                }}>确认删除</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setConfirmDelete(false)}>取消</Button>
+            </div>}
 
             {folder !== allAssetsFolderId ? <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <button type="button" className="cursor-pointer hover:text-foreground" onClick={() => { setFolder(allAssetsFolderId); setKeyword(""); setPage(1); }}>全部资产</button>
@@ -180,7 +222,11 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
             </div> : null}
 
             {visible.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {visible.map((asset) => <PickerCard key={asset.id} asset={asset} onPick={onInsert} />)}
+                {visible.map((asset) => <PickerCard key={asset.id} asset={asset} selected={batch ? selected.has(asset.id) : undefined} onPick={() => {
+                    if (busy) return;
+                    if (batch) toggle(asset.id);
+                    else void insertAssets([asset]);
+                }} />)}
             </div> : null}
 
             {!visibleFolders.length && !visible.length ? <ListEmpty text={keyword.trim() ? "没有找到资产" : "这个文件夹没有资产"} className="py-10" /> : null}
