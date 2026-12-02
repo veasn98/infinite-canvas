@@ -33,6 +33,37 @@ type TaskWatcher = { taskId: string; revision: string; resolve: (task: ModelTask
 const watchers = new Set<TaskWatcher>();
 let polling: AbortController | undefined;
 const TASK_CHANGE_TIMEOUT_MS = 12_000;
+const IMAGE_TASK_POLL_MS = 1_500;
+
+function waitForImagePoll(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+            signal?.removeEventListener("abort", abort);
+            resolve();
+        }, IMAGE_TASK_POLL_MS);
+        function abort() {
+            clearTimeout(timer);
+            reject(signal?.reason);
+        }
+        signal?.addEventListener("abort", abort, { once: true });
+    });
+}
+
+async function readNextImageTask(taskId: string, signal?: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+        await waitForImagePoll(signal);
+        const deadline = AbortSignal.timeout(TASK_CHANGE_TIMEOUT_MS);
+        try {
+            return await tasks.read(taskId, signal ? AbortSignal.any([signal, deadline]) : deadline);
+        } catch (error) {
+            signal?.throwIfAborted();
+            if (attempt >= 2 || (!deadline.aborted && !(error instanceof ModelExecutionError && error.code === "MODEL_UNAVAILABLE"))) {
+                throw deadline.aborted ? new ModelExecutionError("MODEL_UNAVAILABLE") : error;
+            }
+        }
+    }
+}
 
 // 所有生成共用一个长轮询，批量任务不会占满页面查询、素材与 MCP 需要的连接。
 async function pollChanges() {
@@ -112,7 +143,8 @@ const tasks: NonNullable<ModelAdapter["tasks"]> = {
                 if (snapshot.status === "failed" || snapshot.status === "interrupted" || snapshot.status === "cancelled") onTerminalFailure?.(snapshot);
                 throw new ModelExecutionError(snapshot.code!, snapshot.message);
             }
-            snapshot = await waitForChange(snapshot, signal);
+            // 已出图的任务直接读取本地记录，避免依赖共享长轮询送达通知。
+            snapshot = snapshot.action === "image" ? await readNextImageTask(taskId, signal) : await waitForChange(snapshot, signal);
         }
     },
     async cancel(taskId, target, signal) {
