@@ -8,7 +8,7 @@ import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { getNodeDefinition, readNodeResource } from "@workbench/lib/canvas/node-registry";
 import { formatBytes, getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { isImageCanvasNode, CanvasNodeType, type CanvasNodeData } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { type ViewportTransform } from "@workbench/types/canvas";
 import type { CanvasNodeToolbarItem, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { CanvasToolbarContent } from "./canvas-toolbar-content";
@@ -41,7 +41,7 @@ export function CanvasNodeHoverToolbar({ node, viewport, onKeep, onLeave, extraT
     const activeNode = node;
     const left = viewport.x + (node.position.x + node.width / 2) * viewport.k;
     const top = viewport.y + node.position.y * viewport.k - 14;
-    const isImage = node.type === CanvasNodeType.Image;
+    const isImage = isImageCanvasNode(node.type);
     const hasImage = isImage && readNodeResource(node, "render")?.kind === "image";
 
     function openImageToolSettings() {
@@ -105,8 +105,8 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
 
     const [view, setView] = useState<"info" | "json">("info");
-    const imageBytes = node?.type === CanvasNodeType.Image && node.metadata?.content ? getDataUrlByteSize(node.metadata.content) : 0;
-    const batchCount = node?.type === CanvasNodeType.Image ? node.metadata?.images?.length || 0 : 0;
+    const imageBytes = node && isImageCanvasNode(node.type) && node.metadata?.content ? getDataUrlByteSize(node.metadata.content) : 0;
+    const batchCount = node && isImageCanvasNode(node.type) ? node.metadata?.images?.length || 0 : 0;
     const json = useMemo(() => {
         if (!node) return "";
         return JSON.stringify(

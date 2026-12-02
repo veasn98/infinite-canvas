@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ChevronRight, Folder, Music2, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@infinite-canvas/plugin-sdk/ui/input";
+import { AssetMarqueeGrid, AssetSelectionDot } from "@workbench/components/asset-marquee-grid";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { CanvasDialog } from "./canvas-dialog";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
@@ -15,7 +16,7 @@ import { cn } from "@infinite-canvas/plugin-sdk/ui/utils";
 import { getImagePreviewRevision, loadImagePreview, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { assetCoverUrl, useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
 import { toCanvasAssetInput } from "@workbench/lib/asset-utils";
-import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
+import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, builtinAssetFolders, folderChildren, folderPath } from "@workbench/lib/asset-folders";
 
 type Props = {
     open: boolean;
@@ -86,8 +87,10 @@ function PickerCard({ asset, onPick, selected }: { asset: Asset; onPick: () => v
             type="button"
             className={cn("group relative cursor-pointer overflow-hidden rounded-lg border bg-card text-left transition hover:border-foreground/50", selected && "ring-2 ring-primary")}
             aria-pressed={selected}
+            data-selectable-asset={asset.id}
             onClick={onPick}
         >
+            {selected !== undefined && <AssetSelectionDot selected={selected} />}
             {cover && cover !== failed ? (
                 <img src={cover} alt={title} onError={() => setFailed(cover)} className="aspect-[4/3] w-full object-cover" />
             ) : (
@@ -143,7 +146,7 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
     const visibleFolders = useMemo(() => {
         if (kindFilter !== "all") return [];
         const roots = folder === allAssetsFolderId
-            ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+            ? [...builtinAssetFolders, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, folder);
         const query = keyword.trim().toLowerCase();
         return query ? roots.filter((item) => item.name.toLowerCase().includes(query)) : roots;
@@ -221,13 +224,18 @@ function MyAssetsTab({ onInsert }: { onInsert: PickAsset }) {
                 </button>)}
             </div> : null}
 
-            {visible.length ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {visible.length ? <AssetMarqueeGrid enabled={!busy} className="grid grid-cols-2 gap-3 sm:grid-cols-4" onSelect={(ids, additive) => {
+                if (!batch && !ids.length) return;
+                setBatch(true);
+                setConfirmDelete(false);
+                setSelected((current) => new Set([...current].filter((id) => additive || !visible.some((asset) => asset.id === id)).concat(ids)));
+            }}>
                 {visible.map((asset) => <PickerCard key={asset.id} asset={asset} selected={batch ? selected.has(asset.id) : undefined} onPick={() => {
                     if (busy) return;
                     if (batch) toggle(asset.id);
                     else void insertAssets([asset]);
                 }} />)}
-            </div> : null}
+            </AssetMarqueeGrid> : null}
 
             {!visibleFolders.length && !visible.length ? <ListEmpty text={keyword.trim() ? "没有找到资产" : "这个文件夹没有资产"} className="py-10" /> : null}
 

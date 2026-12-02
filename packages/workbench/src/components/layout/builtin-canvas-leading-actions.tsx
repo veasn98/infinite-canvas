@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
-import { Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Home, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Link } from "react-router-dom";
 import type { PluginContext } from "@infinite-canvas/plugin-sdk";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { applicationActions } from "@infinite-canvas/plugin-sdk/builtin";
+import { CanvasStyleLibrary } from "@workbench/components/canvas/canvas-style-library";
 import { CanvasMenuContent } from "@workbench/components/canvas/canvas-menu-content";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
@@ -29,6 +31,11 @@ export function registerBuiltinCanvasLeadingActions() {
                     { id: "builtin:side-panel", type: "content", title: "画布面板", content: <CanvasSidePanelAction ctx={ctx} canvasScope={canvasScope} /> },
                     { id: "builtin:project-menu", type: "content", title: "画布菜单", content: <CanvasProjectMenu ctx={ctx} canvasScope={canvasScope} /> },
                     { id: "builtin:project-title", type: "content", title: "画布名称与保存状态", content: <CanvasProjectTitle ctx={ctx} canvasScope={canvasScope} /> },
+                    { id: "builtin:style-library", type: "content", title: "风格库", content: <CanvasStyleLibrary key={canvasScope.projectId} projectId={canvasScope.projectId!} /> },
+                    { id: "builtin:return-home", type: "content", title: "返回主页", content: <Link to="/" aria-label="返回主页" title="返回主页"
+                        className="flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium hover:bg-current/10">
+                        <Home className="size-4 shrink-0" /><span className="hidden whitespace-nowrap sm:inline">返回主页</span>
+                    </Link> },
                     ...items,
                 ];
             },

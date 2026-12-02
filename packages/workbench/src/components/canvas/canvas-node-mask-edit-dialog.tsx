@@ -1,3 +1,4 @@
+import { matchesCanvasShortcut } from "@workbench/stores/use-canvas-shortcut-store";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { Slider } from "radix-ui";
@@ -188,10 +189,9 @@ export function CanvasNodeMaskEditDialog({ nodeId, scope, dataUrl, loadingPrevie
         const handleKeyDown = (event: KeyboardEvent) => {
             const target = event.target instanceof Element ? event.target : null;
             if (target?.closest("input,textarea,[contenteditable='true']")) return;
-            const key = event.key.toLowerCase();
-            const modifier = (event.metaKey || event.ctrlKey) && !event.altKey;
-            const isUndo = modifier && !event.shiftKey && key === "z";
-            const isRedo = modifier && ((event.shiftKey && key === "z") || (!event.shiftKey && key === "y"));
+            if (event.isComposing) return;
+            const isUndo = matchesCanvasShortcut(event, "undo");
+            const isRedo = matchesCanvasShortcut(event, "redo");
             if (!isUndo && !isRedo) return;
             event.preventDefault();
             event.stopPropagation();

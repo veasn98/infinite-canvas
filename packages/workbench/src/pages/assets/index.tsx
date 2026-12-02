@@ -1,5 +1,6 @@
 import { assetKindLabels } from "@workbench/constant/labels";
-import { Check, Copy, Download, Folder, FolderPlus, ListChecks, LoaderCircle, MoreHorizontal, MoveRight, PencilLine, Search, Trash2, Upload, X } from "lucide-react";
+import { Copy, Download, Folder, FolderPlus, ListChecks, LoaderCircle, MoreHorizontal, MoveRight, PencilLine, Search, Trash2, Upload, X } from "lucide-react";
+import { AssetMarqueeGrid, AssetSelectionDot } from "@workbench/components/asset-marquee-grid";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from "react";
 import { toast } from "sonner";
 import { saveAs } from "file-saver";
@@ -21,9 +22,9 @@ import { assetCoverUrl, flushAssetWrites, useAssetStore, type Asset, type AssetF
 import { exportAssets, importAssetPackage } from "./asset-transfer";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
-import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
+import { defaultAssetFolderId, isBuiltinAssetFolderId } from "@infinite-canvas/shared/sync-records";
 import { AssetFolderMoveDialog, AssetFolderNameDialog, type AssetMoveTarget } from "./asset-folder-dialogs";
-import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
+import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, builtinAssetFolders, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
 
 const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频" };
 const sortLabels = { newest: "最新添加", oldest: "最早上传", name: "名称排序" } as const;
@@ -86,7 +87,7 @@ export default function AssetsPage() {
     const visibleFolders = useMemo(() => {
         if (currentFolder !== allAssetsFolderId && kindFilter !== "all" && kindFilter !== "folder") return [];
         const roots = currentFolder === allAssetsFolderId
-            ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+            ? [...builtinAssetFolders, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, currentFolder);
         const query = keyword.trim().toLowerCase();
         return query ? roots.filter((folder) => folder.name.toLowerCase().includes(query)) : roots;
@@ -124,7 +125,7 @@ export default function AssetsPage() {
     const openContextMenu = (event: ReactMouseEvent, target: AssetMenuTarget) => {
         event.preventDefault();
         event.stopPropagation();
-        if (target.kind === "folder" && target.folder.id === defaultAssetFolderId) return;
+        if (target.kind === "folder" && isBuiltinAssetFolderId(target.folder.id)) return;
         setContextMenu({
             ...target,
             x: Math.max(8, Math.min(event.clientX, window.innerWidth - 200)),
@@ -427,14 +428,18 @@ export default function AssetsPage() {
                                 onContextMenu={(event) => openContextMenu(event, { kind: "folder", folder })} />)}
                         </div> : null}
 
-                        {visibleAssets.length ? <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+                        {visibleAssets.length ? <AssetMarqueeGrid enabled className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6" onSelect={(ids, additive) => {
+                            if (!selecting && !ids.length) return;
+                            setSelecting(true);
+                            setSelected((current) => new Set([...current].filter((id) => additive || !visibleAssets.some((asset) => asset.id === id)).concat(ids)));
+                        }}>
                             {visibleAssets.map((asset) => (
                                 <AssetCard key={asset.id} asset={asset} selecting={selecting} selected={selected.has(asset.id)}
                                     onSelect={() => toggleSelected(asset.id)}
                                     onOpen={() => setPreviewAsset(asset)} menuItems={assetMenuItems(asset)}
                                     onContextMenu={(event) => openContextMenu(event, { kind: "asset", asset })} />
                             ))}
-                        </div> : null}
+                        </AssetMarqueeGrid> : null}
 
                         {!visibleFolders.length && !visibleAssets.length && <ListEmpty className="py-24" text={keyword.trim() ? "没有找到资产" : kindFilter === "folder" ? "没有找到文件夹" : currentFolder === allAssetsFolderId ? "还没有资产，上传文件或新建文件夹开始整理" : "这个文件夹还没有资产"} />}
 
@@ -512,8 +517,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
     const [failedCover, setFailedCover] = useState<string>();
     const cover = assetCoverUrl(asset);
     const activate = selecting ? onSelect : onOpen;
-    const badge = selecting ? <button type="button" className={`asset-select-badge${selected ? " is-selected" : ""}`} aria-label={selected ? "取消选择" : "选择资产"} aria-pressed={selected}
-        onClick={(event) => { event.stopPropagation(); onSelect(); }}>{selected && <Check aria-hidden className="size-3.5" />}</button> : null;
+    const badge = selecting ? <AssetSelectionDot selected={selected} /> : null;
     const menu = selecting ? null : <div className="asset-card-more-wrap">
         <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
@@ -529,7 +533,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
         </DropdownMenu.Root>
     </div>;
     return (
-        <article className={`asset-card relative overflow-hidden${selected ? " is-selected" : ""}`} data-asset-card onContextMenu={onContextMenu}>
+        <article className={`asset-card relative overflow-hidden${selected ? " is-selected" : ""}`} data-asset-card data-selectable-asset={asset.id} onContextMenu={onContextMenu}>
             {badge}{menu}
             <button type="button" aria-label={asset.title} aria-pressed={selecting ? selected : undefined} className="asset-card-cover block cursor-pointer text-left" onClick={activate}>
                 {asset.kind === "text" ? (

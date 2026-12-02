@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, AtSign, LoaderCircle, Maximize2, Square } from "lucide-react";
+import { ArrowUp, AtSign, Grip, LoaderCircle, Maximize2, Square } from "lucide-react";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@infinite-canvas/plugin-sdk/ui/tooltip";
 import { toast } from "sonner";
@@ -54,6 +54,17 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
     const canUseReferences = mentionReferences.some((reference) => reference.nodeId !== node.id && (mode === "audio" ? reference.kind === "text" : mode !== "text" || reference.kind === "text" || reference.kind === "image"));
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
+    const [editorSize, setEditorSize] = useState({ width: 600, height: 160 });
+    const panel = useRef<HTMLDivElement>(null);
+    const resize = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
+    const resizeEditor = (width: number, height: number) => {
+        const maxWidth = Math.min(1200, Math.max(1, window.innerWidth - 32));
+        const maxHeight = Math.max(96, Math.floor(window.innerHeight * 0.7));
+        setEditorSize({
+            width: Math.min(maxWidth, Math.max(340, width)),
+            height: Math.min(maxHeight, Math.max(96, height)),
+        });
+    };
     const mentionTrigger = useRef<{ openMention: () => void }>(null);
     const report = (error: unknown) => { if (!ctx.scope.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); };
     const onConfigChange = (nodeId: string, patch: Partial<CanvasNodeData["metadata"]>) => {
@@ -106,9 +117,10 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
 
     return (
         <div
+            ref={panel}
             data-canvas-no-zoom
-            className="rounded-2xl border p-3 shadow-2xl backdrop-blur"
-            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+            className="relative left-1/2 max-w-[calc(100dvw-32px)] -translate-x-1/2 rounded-2xl border p-3 pb-5 shadow-2xl backdrop-blur"
+            style={{ width: editorSize.width, background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
             onMouseDown={(event) => event.stopPropagation()}
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
@@ -120,13 +132,13 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                 references={mentionReferences}
                 onChange={updatePrompt}
                 onSubmit={submit}
-                className="thin-scrollbar h-40 w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none"
-                style={{ background: "transparent", color: theme.node.text }}
+                className="thin-scrollbar w-full max-h-[70dvh] cursor-text rounded-xl px-3 py-2 text-sm leading-5 outline-none"
+                style={{ height: editorSize.height, background: "transparent", color: theme.node.text }}
                 placeholder={promptPlaceholder}
             />
 
             <div className="mt-2 flex min-w-0 items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Tooltip><TooltipTrigger asChild>
                         <Button type="button" variant="ghost" size="icon-sm" className="shrink-0 rounded-full" style={{ color: theme.node.text }} onClick={openExpandedEditor} aria-label="放大编辑"><Maximize2 className="size-3.5" /></Button>
                     </TooltipTrigger><TooltipContent>放大编辑</TooltipContent></Tooltip>
@@ -190,6 +202,27 @@ export function CanvasNodePromptPanel({ ctx, mode, onImageSettingsOpenChange }: 
                     </span>
                 </Button>
             </div>
+            <button type="button" aria-label="调整提示词输入框大小" title="拖动调整提示词输入框大小，也可使用方向键"
+                className="absolute bottom-0.5 right-1.5 grid size-5 touch-none cursor-nwse-resize place-items-center rounded opacity-60 hover:bg-current/10"
+                onPointerDown={(event) => {
+                    if (event.button !== 0 || !panel.current) return;
+                    event.preventDefault();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    resize.current = { x: event.clientX, y: event.clientY, width: panel.current.getBoundingClientRect().width, height: Math.min(editorSize.height, window.innerHeight * 0.7) };
+                }}
+                onPointerMove={(event) => {
+                    const start = resize.current;
+                    if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                    resizeEditor(start.width + (event.clientX - start.x) * 2, start.height + event.clientY - start.y);
+                }}
+                onLostPointerCapture={() => { resize.current = null; }}
+                onKeyDown={(event) => {
+                    const dx = event.key === "ArrowRight" ? 24 : event.key === "ArrowLeft" ? -24 : 0;
+                    const dy = event.key === "ArrowDown" ? 24 : event.key === "ArrowUp" ? -24 : 0;
+                    if (!dx && !dy) return;
+                    event.preventDefault();
+                    resizeEditor((panel.current?.getBoundingClientRect().width ?? editorSize.width) + dx, Math.min(editorSize.height, window.innerHeight * 0.7) + dy);
+                }}><Grip aria-hidden className="size-3.5" /></button>
             <CanvasDialog title="编辑提示词" open={expanded} width={760} onClose={() => setExpanded(false)}>
                 <div data-canvas-no-zoom className="pt-2" onWheelCapture={(event) => event.stopPropagation()}>
                     <CanvasNodeReferenceBar nodeId={node.id} scope={ctx.scope} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={(nodeId) => { setExpanded(false); onStartReferenceSelection(nodeId); }} {...referenceActions} />

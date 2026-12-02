@@ -1,3 +1,4 @@
+import { storyAssetFolderIds } from "@infinite-canvas/shared/sync-records";
 import type { CanvasAssetInput } from "@infinite-canvas/plugin-sdk";
 import type { Asset } from "@workbench/stores/use-asset-store";
 
@@ -16,8 +17,10 @@ export function serializeAsset(asset: Asset): Asset {
 }
 
 export function toCanvasAssetInput(asset: Asset): CanvasAssetInput {
-    if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title };
+    const nodeType = asset.folderId === storyAssetFolderIds.character ? "character"
+        : asset.folderId === storyAssetFolderIds.scene ? "scene" : undefined;
+    if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title, ...(nodeType && { nodeType }) };
     if (asset.kind === "video" || asset.kind === "audio") return { kind: asset.kind, title: asset.title, ...asset.data };
     const { dataUrl, ...data } = asset.data;
-    return { kind: "image", title: asset.title, url: dataUrl, ...data };
+    return { kind: "image", title: asset.title, url: dataUrl, ...data, ...(nodeType && { nodeType }) };
 }

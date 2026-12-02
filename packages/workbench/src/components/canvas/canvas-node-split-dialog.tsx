@@ -1,3 +1,4 @@
+import { matchesCanvasShortcut } from "@workbench/stores/use-canvas-shortcut-store";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Grid2x2, ListRestart, LoaderCircle, PanelTop, Redo2, Rows3, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
@@ -130,10 +131,10 @@ export function CanvasNodeSplitDialog({ nodeId, scope, dataUrl, image, loadingPr
         const handleKeyDown = (event: KeyboardEvent) => {
             const target = event.target instanceof Element ? event.target : null;
             if (target?.closest("input,textarea,[contenteditable='true']")) return;
-            const key = event.key.toLowerCase();
-            const isUndo = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === "z";
-            const isRedo = (event.metaKey || event.ctrlKey) && !event.altKey && ((event.shiftKey && key === "z") || (!event.shiftKey && key === "y"));
-            const isDelete = event.key === "Delete" || event.key === "Backspace";
+            if (event.isComposing) return;
+            const isUndo = matchesCanvasShortcut(event, "undo");
+            const isRedo = matchesCanvasShortcut(event, "redo");
+            const isDelete = matchesCanvasShortcut(event, "deleteSelection");
             if (!isUndo && !isRedo && !isDelete) return;
             event.preventDefault();
             event.stopPropagation();

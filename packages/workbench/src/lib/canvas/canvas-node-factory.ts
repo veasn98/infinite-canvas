@@ -5,7 +5,7 @@ import type { AiConfig } from "@workbench/stores/use-config-store";
 import type { UploadedImage } from "@workbench/services/image-storage";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import type { ReferenceImage } from "@workbench/types/image";
-import { CanvasNodeType, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isImageCanvasNode, type CanvasImageGenerationType, type CanvasMediaReference, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeTypeId, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
 export function createCanvasNode(type: CanvasNodeTypeId, position: Position, metadata?: CanvasNodeMetadata): CanvasNodeData {
     const spec = getNodeSpec(type);
@@ -76,5 +76,5 @@ export function applyNodeConfigPatch(node: CanvasNodeData, patch: Partial<Canvas
     const next = { ...node, metadata: { ...node.metadata, ...safePatch } };
     const spec = node.type === CanvasNodeType.Video ? NODE_DEFAULT_SIZE[CanvasNodeType.Video] : NODE_DEFAULT_SIZE[CanvasNodeType.Image];
     const size = typeof safePatch.size === "string" && !(node.metadata?.storageKey || node.metadata?.content) ? nodeSizeFromRatio(safePatch.size, spec.width, spec.height) : null;
-    return size && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) ? { ...next, ...size, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } } : next;
+    return size && (isImageCanvasNode(node.type) || node.type === CanvasNodeType.Video) ? { ...next, ...size, position: { x: node.position.x + node.width / 2 - size.width / 2, y: node.position.y + node.height / 2 - size.height / 2 } } : next;
 }

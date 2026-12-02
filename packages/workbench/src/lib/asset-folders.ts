@@ -1,4 +1,4 @@
-import { defaultAssetFolderId, type StoredAssetFolder } from "@infinite-canvas/shared/sync-records";
+import { defaultAssetFolderId, isBuiltinAssetFolderId, storyAssetFolderIds, type StoredAssetFolder } from "@infinite-canvas/shared/sync-records";
 
 export const allAssetsFolderId = "all";
 
@@ -10,9 +10,15 @@ export const defaultAssetFolder: StoredAssetFolder = {
     updatedAt: "",
 };
 
+export const builtinAssetFolders = [
+    defaultAssetFolder,
+    { ...defaultAssetFolder, id: storyAssetFolderIds.character, name: "角色" },
+    { ...defaultAssetFolder, id: storyAssetFolderIds.scene, name: "场景" },
+];
+
 export function assetFolderId(asset: { folderId?: string }, folders: readonly StoredAssetFolder[]) {
     const id = asset.folderId ?? defaultAssetFolderId;
-    return id === defaultAssetFolderId || folders.some((folder) => folder.id === id) ? id : defaultAssetFolderId;
+    return isBuiltinAssetFolderId(id) || folders.some((folder) => folder.id === id) ? id : defaultAssetFolderId;
 }
 
 export function folderChildren(folders: readonly StoredAssetFolder[], parentId: string | null) {
@@ -22,14 +28,13 @@ export function folderChildren(folders: readonly StoredAssetFolder[], parentId: 
 export function folderPath(folders: readonly StoredAssetFolder[], id: string) {
     const path: StoredAssetFolder[] = [];
     const seen = new Set<string>();
-    let current = id === defaultAssetFolderId ? defaultAssetFolder : folders.find((folder) => folder.id === id);
+    const findFolder = (folderId: string) => builtinAssetFolders.find((folder) => folder.id === folderId) ?? folders.find((folder) => folder.id === folderId);
+    let current = findFolder(id);
     while (current && !seen.has(current.id)) {
         seen.add(current.id);
         path.unshift(current);
         const parentId = current.parentId;
-        current = parentId === null ? undefined
-            : parentId === defaultAssetFolderId ? defaultAssetFolder
-                : folders.find((folder) => folder.id === parentId);
+        current = parentId === null ? undefined : findFolder(parentId);
     }
     return path;
 }
@@ -61,13 +66,12 @@ export function assetFolderCounts(assets: readonly { folderId?: string }[], fold
 export function assetFolderTreeCounts(assets: readonly { folderId?: string }[], folders: readonly StoredAssetFolder[]) {
     const direct = assetFolderCounts(assets, folders);
     const totals = new Map(direct);
-    const parentOf = (id: string) => id === defaultAssetFolderId ? null : folders.find((folder) => folder.id === id)?.parentId ?? null;
+    const parentOf = (id: string) => isBuiltinAssetFolderId(id) ? null : folders.find((folder) => folder.id === id)?.parentId ?? null;
     for (const [id, count] of direct) {
-        if (id === defaultAssetFolderId) continue;
         let parent = parentOf(id);
         while (parent) {
             totals.set(parent, (totals.get(parent) ?? 0) + count);
-            parent = parent === defaultAssetFolderId ? null : parentOf(parent);
+            parent = parentOf(parent);
         }
     }
     return totals;

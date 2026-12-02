@@ -8,7 +8,7 @@ import { storage } from "@workbench/services/storage/runtime";
 import { reportStorageError } from "@workbench/services/storage/status";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { assetLibraryKey, assetLibrarySchema, defaultAssetFolderId, type StoredAsset, type StoredAssetFolder } from "@infinite-canvas/shared/sync-records";
+import { assetLibraryKey, assetLibrarySchema, defaultAssetFolderId, isBuiltinAssetFolderId, type StoredAsset, type StoredAssetFolder } from "@infinite-canvas/shared/sync-records";
 import { previewUrlFor } from "@workbench/services/image-storage";
 
 export type Asset = StoredAsset;
@@ -230,7 +230,7 @@ export const useAssetStore = create<AssetStore>()(
                 assertAssetsLoaded();
                 const trimmed = name.trim();
                 if (!trimmed) throw new Error("ASSET_FOLDER_NAME_REQUIRED");
-                if (parentId !== null && parentId !== defaultAssetFolderId && !useAssetStore.getState().folders.some((folder) => folder.id === parentId)) throw new Error("ASSET_FOLDER_MISSING");
+                if (parentId !== null && !isBuiltinAssetFolderId(parentId) && !useAssetStore.getState().folders.some((folder) => folder.id === parentId)) throw new Error("ASSET_FOLDER_MISSING");
                 const id = nanoid();
                 const now = new Date().toISOString();
                 set((state) => ({ folders: [...state.folders, { id, name: trimmed, parentId, createdAt: now, updatedAt: now }] }));
@@ -239,12 +239,12 @@ export const useAssetStore = create<AssetStore>()(
             updateFolder: (id, patch) => {
                 assertAssetsLoaded();
                 const { folders } = useAssetStore.getState();
-                if (id === defaultAssetFolderId || !folders.some((folder) => folder.id === id)) throw new Error("ASSET_FOLDER_MISSING");
+                if (isBuiltinAssetFolderId(id) || !folders.some((folder) => folder.id === id)) throw new Error("ASSET_FOLDER_MISSING");
                 if (patch.name !== undefined && !patch.name.trim()) throw new Error("ASSET_FOLDER_NAME_REQUIRED");
                 if (patch.parentId !== undefined && patch.parentId !== null) {
-                    if (patch.parentId === id || patch.parentId !== defaultAssetFolderId && !folders.some((folder) => folder.id === patch.parentId)) throw new Error("ASSET_FOLDER_MISSING");
+                    if (patch.parentId === id || !isBuiltinAssetFolderId(patch.parentId) && !folders.some((folder) => folder.id === patch.parentId)) throw new Error("ASSET_FOLDER_MISSING");
                     let parentId: string | null = patch.parentId;
-                    while (parentId && parentId !== defaultAssetFolderId) {
+                    while (parentId && !isBuiltinAssetFolderId(parentId)) {
                         if (parentId === id) throw new Error("ASSET_FOLDER_CYCLE");
                         parentId = folders.find((folder) => folder.id === parentId)?.parentId ?? null;
                     }
@@ -255,7 +255,7 @@ export const useAssetStore = create<AssetStore>()(
             removeFolder: (id) => {
                 assertAssetsLoaded();
                 const { folders, assets } = useAssetStore.getState();
-                if (id === defaultAssetFolderId) throw new Error("ASSET_FOLDER_DEFAULT");
+                if (isBuiltinAssetFolderId(id)) throw new Error("ASSET_FOLDER_DEFAULT");
                 if (!folders.some((folder) => folder.id === id)) throw new Error("ASSET_FOLDER_MISSING");
                 if (folders.some((folder) => folder.parentId === id) || assets.some((asset) => asset.folderId === id)) throw new Error("ASSET_FOLDER_NOT_EMPTY");
                 set((state) => ({ folders: state.folders.filter((folder) => folder.id !== id) }));

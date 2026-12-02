@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { Popover, PopoverContent, PopoverTrigger } from "@infinite-canvas/plugin-sdk/ui/popover";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
 import { ListEmpty } from "@workbench/components/ui/list-empty";
+import { AssetMarqueeGrid, AssetSelectionDot } from "@workbench/components/asset-marquee-grid";
 import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import { SidePanelSearch } from "./search";
 import { Folder, Image as ImageIcon, Music2, Plus, Trash2, Video } from "lucide-react";
+import { ContextMenu } from "radix-ui";
 import type { PluginCanvasSideTab } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
 import { getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
@@ -16,9 +18,10 @@ import { runPluginCallback } from "@workbench/lib/plugins/runtime";
 import { saveMediaAsset } from "@workbench/services/asset-upload";
 import { getImagePreviewRevision, loadImagePreview, previewUrlFor, subscribeImagePreviews } from "@workbench/services/image-storage";
 import { useAssetStore, type Asset } from "@workbench/stores/use-asset-store";
+import { matchesCanvasShortcut } from "@workbench/stores/use-canvas-shortcut-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
-import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, defaultAssetFolder, folderChildren, folderPath } from "@workbench/lib/asset-folders";
-import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
+import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, builtinAssetFolders, folderChildren, folderPath } from "@workbench/lib/asset-folders";
+import { isBuiltinAssetFolderId } from "@infinite-canvas/shared/sync-records";
 
 export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTab["Content"]>) {
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -38,11 +41,11 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
     const counts = useMemo(() => assetFolderTreeCounts(assets, folders), [assets, folders]);
     const breadcrumb = useMemo(() => folderId === allAssetsFolderId ? [] : folderPath(folders, folderId), [folderId, folders]);
     useEffect(() => {
-        if (folderId !== allAssetsFolderId && folderId !== defaultAssetFolderId && !folders.some((folder) => folder.id === folderId)) setFolderId(allAssetsFolderId);
+        if (folderId !== allAssetsFolderId && !isBuiltinAssetFolderId(folderId) && !folders.some((folder) => folder.id === folderId)) setFolderId(allAssetsFolderId);
     }, [folderId, folders]);
     const currentFolders = useMemo(() => {
         const roots = folderId === allAssetsFolderId
-            ? [defaultAssetFolder, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+            ? [...builtinAssetFolders, ...folderChildren(folders, null)].sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
             : folderChildren(folders, folderId);
         return query ? roots.filter((folder) => folder.name.toLowerCase().includes(query)) : roots;
     }, [folders, folderId, query]);
@@ -101,29 +104,48 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
         finally { setAdding(false); }
     };
 
-    return <div className="flex h-full flex-col">
+    const deleteSelectedAssets = () => {
+        if (adding || ctx.signal.aborted || !selectedAssets.length) return;
+        useAssetStore.getState().removeAssets(selected);
+        setSelected(new Set());
+        setConfirmDelete(false);
+        toast.success(`已删除 ${selectedAssets.length} 个资产`, workbenchMessageOptions.success);
+    };
+    const stopBatchSelection = () => {
+        setBatch(false);
+        setSelected(new Set());
+        setConfirmDelete(false);
+    };
+
+    return <div className="flex h-full flex-col" data-canvas-shortcuts-ignore onKeyDown={(event) => {
+        if (!matchesCanvasShortcut(event.nativeEvent, "deleteSelection") || event.nativeEvent.isComposing || !selectedAssets.length) return;
+        const target = event.target;
+        if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target)
+            || target.isContentEditable || target.closest("input, textarea, select")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) deleteSelectedAssets();
+    }}>
         <div className="flex items-center gap-2 px-3 pb-2 pt-1">
             <SidePanelSearch placeholder="搜索资产" value={keyword} onChange={setKeyword} />
             <button type="button" disabled={uploading} onClick={() => { if (!ctx.signal.aborted) fileInputRef.current?.click(); }} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-white/10" style={{ color: theme.node.text }}><Plus className="size-3.5" />添加</button>
             <input ref={fileInputRef} type="file" accept="image/*,video/*,audio/*" multiple className="hidden" onChange={(event) => void handleFiles(event.target.files)} />
         </div>
-        <div className="flex flex-wrap gap-1 px-3 pb-2">
-            <Button type="button" size="xs" variant="ghost" disabled={adding} onClick={() => { setBatch(!batch); setSelected(new Set()); setConfirmDelete(false); }}>{batch ? "退出批量选择" : "批量选择"}</Button>
-            {batch && <>
+        {batch && <div className="flex flex-wrap gap-1 px-3 pb-2">
+                <Button type="button" size="xs" variant="ghost" disabled={adding} onClick={stopBatchSelection}>退出批量选择</Button>
                 <Button type="button" size="xs" disabled={adding || !selectedAssets.length} onClick={() => void insertAssets(selectedAssets)}>添加到画布{selectedAssets.length ? `（${selectedAssets.length}）` : ""}</Button>
                 <Button type="button" size="xs" variant="ghost" disabled={adding || !selectedAssets.length} onClick={() => setConfirmDelete(true)}>删除</Button>
-            </>}
-        </div>
+        </div>}
         {confirmDelete && <div className="flex flex-wrap items-center gap-1 px-3 pb-2 text-xs">
             <span>删除选中的 {selectedAssets.length} 个资产？</span>
-            <Button type="button" size="xs" variant="destructive" onClick={() => {
-                useAssetStore.getState().removeAssets(selected);
-                setSelected(new Set());
-                setConfirmDelete(false);
-            }}>确认删除</Button>
+            <Button type="button" size="xs" variant="destructive" onClick={deleteSelectedAssets}>确认删除</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setConfirmDelete(false)}>取消</Button>
         </div>}
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2" onClick={(event) => {
+            const target = event.target;
+            if (!batch || adding || !(target instanceof Element) || !event.currentTarget.contains(target)) return;
+            if (!target.closest("button, [data-selectable-asset]")) stopBatchSelection();
+        }}>
             {folderId !== allAssetsFolderId ? <div className="flex flex-wrap items-center gap-1 px-1.5 pb-1 pt-0.5 text-[11px] opacity-70">
                 <button type="button" className="transition hover:opacity-100" onClick={() => openFolder(allAssetsFolderId)}>全部资产</button>
                 {breadcrumb.map((folder) => <span key={folder.id} className="flex min-w-0 items-center gap-1">
@@ -134,21 +156,44 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
             {currentFolders.length ? <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2 px-1 pb-2 pt-1">{currentFolders.map((folder) => <button key={folder.id} type="button" onClick={() => openFolder(folder.id)} className="relative flex min-h-[84px] flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center transition hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel, color: theme.node.text }}>
                 <span className="absolute right-2 top-1.5 text-[11px] opacity-50">{counts.get(folder.id) ?? 0} 项</span><Folder className="size-5 opacity-60" /><span className="w-full truncate text-xs font-semibold">{folder.name}</span>
             </button>)}</div> : null}
-            {filtered.length ? <div className="grid grid-cols-2 gap-2 px-1 pb-2 pt-1">{filtered.map((asset) => batch ? (
-                <button key={asset.id} type="button" aria-label={asset.title} aria-pressed={selected.has(asset.id)} disabled={adding} className="group relative aspect-square overflow-hidden rounded-xl border aria-pressed:ring-2 aria-pressed:ring-primary" onClick={() => {
-                    setConfirmDelete(false);
-                    setSelected((current) => {
-                        const next = new Set(current);
-                        if (next.has(asset.id)) next.delete(asset.id);
-                        else next.add(asset.id);
-                        return next;
-                    });
-                }}><AssetCover asset={asset} /></button>
+            {filtered.length ? <AssetMarqueeGrid enabled={!adding} className="grid shrink-0 grow grid-cols-2 content-start gap-2 px-1 pb-3 pt-1" onSelect={(ids, additive) => {
+                if (!batch && !ids.length) return;
+                setBatch(true);
+                setConfirmDelete(false);
+                setSelected((current) => new Set([...current].filter((id) => additive || !filtered.some((asset) => asset.id === id)).concat(ids)));
+            }}>{filtered.map((asset) => batch ? (
+                <ContextMenu.Root key={asset.id}>
+                    <ContextMenu.Trigger asChild disabled={adding || !selected.has(asset.id)}>
+                        <button type="button" data-selectable-asset={asset.id} aria-label={asset.title} aria-pressed={selected.has(asset.id)} disabled={adding} className="group relative aspect-square overflow-hidden rounded-xl border" onClick={() => {
+                            setConfirmDelete(false);
+                            setSelected((current) => {
+                                const next = new Set(current);
+                                if (next.has(asset.id)) next.delete(asset.id);
+                                else next.add(asset.id);
+                                return next;
+                            });
+                        }}><AssetSelectionDot selected={selected.has(asset.id)} /><AssetCover asset={asset} /></button>
+                    </ContextMenu.Trigger>
+                    <ContextMenu.Portal>
+                        <ContextMenu.Content data-canvas-shortcuts-ignore aria-label="所选资产操作"
+                            className="z-[1000] min-w-36 rounded-lg border p-1 text-xs shadow-lg"
+                            style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                            <ContextMenu.Item className="flex cursor-default items-center gap-2 rounded px-2 py-1.5 outline-none data-highlighted:bg-current/10"
+                                disabled={adding || !selectedAssets.length} onSelect={() => void insertAssets(selectedAssets)}>
+                                <Plus className="size-3.5" />添加到画布（{selectedAssets.length}）
+                            </ContextMenu.Item>
+                            <ContextMenu.Item className="flex cursor-default items-center gap-2 rounded px-2 py-1.5 text-destructive outline-none data-highlighted:bg-current/10"
+                                disabled={adding || !selectedAssets.length} onSelect={() => setConfirmDelete(true)}>
+                                <Trash2 className="size-3.5" />删除
+                            </ContextMenu.Item>
+                        </ContextMenu.Content>
+                    </ContextMenu.Portal>
+                </ContextMenu.Root>
             ) : <AssetCard key={asset.id} asset={asset} onInsert={() => { if (!adding) void insertAssets([asset]); }} onRemove={() => {
                 if (ctx.signal.aborted) return;
                 removeAsset(asset.id);
                 toast.success("资产已移除", workbenchMessageOptions.success);
-            }} />)}</div> : null}
+            }} />)}</AssetMarqueeGrid> : null}
             {!currentFolders.length && !filtered.length ? <ListEmpty text={query ? "没有找到资产" : folderId === allAssetsFolderId ? "暂无资产" : "这个文件夹没有资产"} className="pt-16" /> : null}
         </div>
     </div>;
@@ -157,7 +202,7 @@ export function CanvasAssetsTab({ ctx, view }: ComponentProps<PluginCanvasSideTa
 function AssetCard({ asset, onInsert, onRemove }: { asset: Asset; onInsert: () => void; onRemove: () => void }) {
     const [confirming, setConfirming] = useState(false);
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
-    return <div className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
+    return <div data-selectable-asset={asset.id} className="group relative aspect-square overflow-hidden rounded-xl border transition duration-200 hover:-translate-y-0.5 hover:shadow-lg" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
         <AssetCover asset={asset} />
         <div className="absolute inset-0 flex items-center justify-center gap-2.5 opacity-0 transition duration-200 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <button type="button" onClick={onInsert} className="grid size-8 place-items-center rounded-full bg-white/90 text-stone-700 shadow-sm backdrop-blur transition hover:bg-white hover:text-stone-900 dark:bg-black/60 dark:text-stone-100 dark:hover:bg-black/80" aria-label="插入画布"><Plus className="size-4" /></button>

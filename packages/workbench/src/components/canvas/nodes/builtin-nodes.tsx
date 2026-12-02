@@ -1,8 +1,8 @@
-import { FileText, FolderPlus, Group, Image as ImageIcon, Minus, Music2, Plus, Video } from "lucide-react";
+import { FileText, FolderPlus, Group, Image as ImageIcon, Minus, Music2, Plus, UserRound, Mountain, Video } from "lucide-react";
 
 import { NODE_SPECS } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { registerNodeDefinitions } from "@workbench/lib/canvas/node-registry";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isImageCanvasNode } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasNodeDefinition, CanvasNodeResource, ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeResources, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { hostActions, runNodeCommand } from "@workbench/lib/canvas/host-actions";
@@ -18,9 +18,18 @@ import { hasNodeMedia } from "@workbench/lib/media-source";
 
 const iconClass = "size-4";
 
+const imageNode = {
+    Content: ImageContent, contentOverflow: "visible",
+    appearance: (node: ReadonlyCanvasNode) => hasNodeMedia(node) ? { background: "transparent", border: "none", bottomGradient: false } : { background: "fill", border: "normal", bottomGradient: true },
+    keepAspectRatio: (node: ReadonlyCanvasNode) => !node.metadata?.freeResize,
+    useBuiltinPanel: { mode: "image" },
+} satisfies Partial<CanvasNodeDefinition>;
+
 const BUILTIN_DEFINITIONS: CanvasNodeDefinition[] = ([
     { type: CanvasNodeType.Text, title: "文本", description: "脚本、广告词、品牌文案", icon: <FileText className={iconClass} />, Content: TextContent, contentOverflow: "visible", useBuiltinPanel: { mode: "text" }, autoOpenPanel: true },
-    { type: CanvasNodeType.Image, title: "图片", description: "海报、插画、产品图", icon: <ImageIcon className={iconClass} />, Content: ImageContent, contentOverflow: "visible", appearance: (node: ReadonlyCanvasNode) => node.metadata?.storageKey || node.metadata?.content ? { background: "transparent", border: "none", bottomGradient: false } : { background: "fill", border: "normal", bottomGradient: true }, minimapColor: "#10b981", keepAspectRatio: (node: ReadonlyCanvasNode) => !node.metadata?.freeResize, useBuiltinPanel: { mode: "image" } },
+    { type: CanvasNodeType.Character, title: "角色", description: "记录人物设定、外貌和服装", icon: <UserRound className={iconClass} />, ...imageNode, minimapColor: "#e879a8" },
+    { type: CanvasNodeType.Scene, title: "场景", description: "记录地点、环境和氛围", icon: <Mountain className={iconClass} />, ...imageNode, minimapColor: "#38bdf8" },
+    { type: CanvasNodeType.Image, title: "图片", description: "海报、插画、产品图", icon: <ImageIcon className={iconClass} />, ...imageNode, minimapColor: "#10b981" },
     { type: CanvasNodeType.Video, title: "视频", description: "短片、动态广告、动画", icon: <Video className={iconClass} />, Content: MediaContent, appearance: (node: ReadonlyCanvasNode) => ({ background: hasNodeMedia(node) ? "transparent" : "fill", border: "normal", bottomGradient: !hasNodeMedia(node) }), minimapColor: "#f97316", keepAspectRatio: () => true, useBuiltinPanel: { mode: "video" } },
     { type: CanvasNodeType.Audio, title: "音频", description: "配音、音乐、音效", icon: <Music2 className={iconClass} />, Content: MediaContent, appearance: (node: ReadonlyCanvasNode) => ({ background: "fill", border: "normal", bottomGradient: !hasNodeMedia(node) }), minimapColor: "#a855f7", useBuiltinPanel: { mode: "audio" } },
     { type: CanvasNodeType.Group, title: "组", description: "把多个节点归为一组", icon: <Group className={iconClass} />, Content: GroupContent, minimapColor: "#94a3b8" },
@@ -40,7 +49,7 @@ export function registerBuiltinNodes() {
     for (const kind of ["text", "image", "video", "audio"] as const) builtinPlugin.extensions.contribute(nodeResources, {
         id: `builtin:${kind}-resource`,
         value: { resolve: (node, slotId): CanvasNodeResource | null => {
-            if (node.type !== kind) return null;
+            if (node.type !== kind && !(kind === "image" && isImageCanvasNode(node.type))) return null;
             if (slotId !== undefined) {
                 if (kind !== "image") return null;
                 const image = node.metadata?.images?.find((item) => item.id === slotId);

@@ -8,6 +8,10 @@ const number = z.number();
 const key = text.min(1).optional();
 const media = z.object({ storageKey: key, width: number, height: number, bytes: number, mimeType: text });
 const defaultAssetFolderId = "default";
+export const storyAssetFolderIds = { character: "builtin:characters", scene: "builtin:scenes" } as const;
+export function isBuiltinAssetFolderId(id: string) {
+    return id === defaultAssetFolderId || id === storyAssetFolderIds.character || id === storyAssetFolderIds.scene;
+}
 const asset = z.object({
     id: text.min(1), title: text, coverUrl: text, createdAt: text, updatedAt: text,
     folderId: text.min(1).optional(),
@@ -50,12 +54,12 @@ function currentAssetLibrary(library: unknown) {
 /** 文件夹只描述树结构；默认文件夹由客户端固定展示，不写入库记录。 */
 function assertAssetFolders(folders: StoredAssetFolder[]) {
     const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    if (byId.size !== folders.length || byId.has(defaultAssetFolderId)) throw new StorageError("STORAGE_INVALID");
+    if (byId.size !== folders.length || folders.some((folder) => isBuiltinAssetFolderId(folder.id))) throw new StorageError("STORAGE_INVALID");
     for (const folder of folders) {
-        if (folder.parentId !== null && folder.parentId !== defaultAssetFolderId && !byId.has(folder.parentId)) throw new StorageError("STORAGE_INVALID");
+        if (folder.parentId !== null && !isBuiltinAssetFolderId(folder.parentId) && !byId.has(folder.parentId)) throw new StorageError("STORAGE_INVALID");
         const seen = new Set([folder.id]);
         let parentId = folder.parentId;
-        while (parentId && parentId !== defaultAssetFolderId) {
+        while (parentId && !isBuiltinAssetFolderId(parentId)) {
             if (seen.has(parentId)) throw new StorageError("STORAGE_INVALID");
             seen.add(parentId);
             parentId = byId.get(parentId)?.parentId ?? null;
@@ -66,7 +70,7 @@ function assertAssetFolders(folders: StoredAssetFolder[]) {
 function applyFolderEdits(folders: StoredAssetFolder[], edits: NonNullable<AssetLibraryEdits["folders"]>, assets: StoredAsset[]) {
     const changed = new Map(edits.put.map((item) => [item.id, item]));
     const removed = new Set(edits.remove);
-    if (changed.size !== edits.put.length || edits.remove.some((id) => changed.has(id)) || removed.has(defaultAssetFolderId) || changed.has(defaultAssetFolderId)) throw new StorageError("STORAGE_INVALID");
+    if (changed.size !== edits.put.length || edits.remove.some((id) => changed.has(id) || isBuiltinAssetFolderId(id)) || edits.put.some(({ id }) => isBuiltinAssetFolderId(id))) throw new StorageError("STORAGE_INVALID");
     const next = folders.filter((item) => !removed.has(item.id)).map((item) => {
         const replacement = changed.get(item.id);
         changed.delete(item.id);

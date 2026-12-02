@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 
 import { canvasThemes, type CanvasBackgroundMode } from "@workbench/lib/canvas-theme";
+import { isCanvasShortcutExcluded, matchesCanvasShortcut } from "@workbench/stores/use-canvas-shortcut-store";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
 import type { ViewportTransform } from "@workbench/types/canvas";
 
@@ -34,8 +35,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
     const scaleRef = useRef(viewport.k);
     const frameRef = useRef<number | null>(null);
     const nextViewportRef = useRef<ViewportTransform | null>(null);
-    const [isSpacePressed, setIsSpacePressed] = useState(false);
-    const [isControlPressed, setIsControlPressed] = useState(false);
+    const [temporaryTool, setTemporaryTool] = useState(false);
     const [isPanning, setIsPanning] = useState(false);
 
     useEffect(() => {
@@ -50,32 +50,24 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
     );
 
     useEffect(() => {
-        let canvasSpaceHeld = false;
+        const heldKeys = new Set<string>();
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Control") setIsControlPressed(true);
-            if (event.code !== "Space") return;
-            if (!canvasSpaceHeld) {
-                const target = event.target instanceof Element ? event.target : null;
-                if (event.repeat || target?.closest("button,input,textarea,select,[contenteditable='true'],[data-canvas-shortcuts-ignore],[role='dialog'],[role='alertdialog'],[role='menu'],[role='listbox']")) return;
-                canvasSpaceHeld = true;
-                setIsSpacePressed(true);
-            }
-            event.preventDefault();
+            if (event.defaultPrevented || event.isComposing || isCanvasShortcutExcluded(event.target)
+                || !matchesCanvasShortcut(event, "temporaryTool")) return;
+            if (event.target instanceof Element && event.target.closest("button, a") && ["Space", "Enter"].includes(event.code)) return;
+            if (event.key !== "Control" && event.key !== "Alt" && event.key !== "Shift" && event.key !== "Meta") event.preventDefault();
+            if (event.repeat) return;
+            heldKeys.add(event.code);
+            setTemporaryTool(true);
         };
 
         const handleKeyUp = (event: KeyboardEvent) => {
-            if (event.code === "Space" && canvasSpaceHeld) {
-                event.preventDefault();
-                canvasSpaceHeld = false;
-                setIsSpacePressed(false);
-            }
-            if (event.key === "Control") setIsControlPressed(false);
+            if (heldKeys.delete(event.code)) setTemporaryTool(heldKeys.size > 0);
         };
 
         const handleBlur = () => {
-            canvasSpaceHeld = false;
-            setIsSpacePressed(false);
-            setIsControlPressed(false);
+            heldKeys.clear();
+            setTemporaryTool(false);
             panState.current.isPanning = false;
             setIsPanning(false);
             document.body.style.cursor = "";
@@ -119,7 +111,6 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         if (!target || !event.currentTarget.contains(target) || target.closest(navigationBoundary)) return;
         if (target?.closest("[data-connection-create-menu]")) return;
         const isBackgroundClick = !target?.closest("[data-node-id],[data-connection-id]");
-        const temporaryTool = event.ctrlKey || isSpacePressed;
         const activeTool = temporaryTool ? (tool === "select" ? "pan" : "select") : tool;
         const shouldPan = event.button === 1 || (event.button === 0 && activeTool === "pan" && isBackgroundClick);
 
@@ -142,6 +133,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
 
         if (event.button === 0 && isBackgroundClick) {
             event.preventDefault();
+            event.currentTarget.focus({ preventScroll: true });
             event.currentTarget.setPointerCapture(event.pointerId);
             onCanvasMouseDown?.(event);
         }
@@ -211,14 +203,14 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         return () => container.removeEventListener("wheel", preventWheelScroll);
     }, [containerRef]);
 
-    const temporaryTool = isControlPressed || isSpacePressed;
     const activeTool = temporaryTool ? (tool === "select" ? "pan" : "select") : tool;
     const cursor = isPanning ? "grabbing" : activeTool === "pan" ? "grab" : undefined;
 
     return (
         <div
             ref={containerRef}
-            className="relative h-full w-full select-none overflow-hidden"
+            tabIndex={-1}
+            className="relative h-full w-full select-none overflow-hidden outline-none"
             style={{ background: theme.canvas.background, cursor }}
             onPointerDown={handlePointerDown}
             onDoubleClick={handleDoubleClick}

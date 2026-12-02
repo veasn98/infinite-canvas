@@ -5,7 +5,7 @@ import { z } from "zod";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
 import { archiveResourceId } from "@infinite-canvas/shared/work-archive";
 import { serializeAsset } from "@workbench/lib/asset-utils";
-import { assetFolderSchema, assetResources, assetSchema, defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
+import { assetFolderSchema, assetResources, assetSchema, defaultAssetFolderId, isBuiltinAssetFolderId } from "@infinite-canvas/shared/sync-records";
 import { createZip } from "@workbench/lib/zip";
 import { readImageBlob, saveImageBlob } from "@workbench/services/image-storage";
 import { readMediaBlob, uploadMediaFile } from "@workbench/services/file-storage";
@@ -63,8 +63,8 @@ function decodeAssetPackage(bytes: Uint8Array) {
     const required = collectAssetResources(data.assets);
     const folders = data.folders ?? [];
     const folderIds = new Set(folders.map((folder) => folder.id));
-    if (folderIds.size !== folders.length || folders.some((folder) => folder.id === defaultAssetFolderId ||
-        folder.parentId !== null && folder.parentId !== defaultAssetFolderId && !folderIds.has(folder.parentId))) throw new StorageError("STORAGE_INVALID");
+    if (folderIds.size !== folders.length || folders.some((folder) => isBuiltinAssetFolderId(folder.id) ||
+        folder.parentId !== null && !isBuiltinAssetFolderId(folder.parentId) && !folderIds.has(folder.parentId))) throw new StorageError("STORAGE_INVALID");
     const files = data.files.map(({ collection, storageKey, path, bytes, mimeType }, index) => {
         const id = archiveResourceId({ collection, key: storageKey });
         if (!required.delete(id) || path !== `files/${index}` || zip[path]?.length !== bytes) throw new StorageError("STORAGE_INVALID");
@@ -92,7 +92,7 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
     const folders: AssetFolder[] = data.folders.map((folder) => ({
         ...folder,
         id: folderIds.get(folder.id)!,
-        parentId: folder.parentId === null || folder.parentId === defaultAssetFolderId ? folder.parentId : folderIds.get(folder.parentId) ?? null,
+        parentId: folder.parentId === null || isBuiltinAssetFolderId(folder.parentId) ? folder.parentId : folderIds.get(folder.parentId) ?? null,
         createdAt: now,
         updatedAt: now,
     }));
@@ -101,7 +101,7 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
         const result = serializeAsset(asset);
         if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
         const folderId = asset.folderId === undefined ? undefined
-            : asset.folderId === defaultAssetFolderId ? defaultAssetFolderId
+            : isBuiltinAssetFolderId(asset.folderId) ? asset.folderId
                 : folderIds.get(asset.folderId) ?? defaultAssetFolderId;
         return { ...result, ...(folderId && { folderId }), id: nanoid(), createdAt: now, updatedAt: now };
     });

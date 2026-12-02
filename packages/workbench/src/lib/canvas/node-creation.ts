@@ -6,13 +6,14 @@ import { nanoid } from "nanoid";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin, pluginRegistry } from "@workbench/lib/plugins/registry";
 import { createCanvasNode } from "./canvas-node-factory";
+import { findNearbyNodePosition } from "./canvas-node-placement";
 import { normalizeConnection } from "./canvas-node-geometry";
 import type { CanvasSession } from "./canvas-session";
 
 type CreateNodeInput = { type: string; position: Position; connection?: { nodeId: string; handleType: "source" | "target" } };
 
 export function registerCanvasNodeCreation(session: CanvasSession) {
-    const prepare = (input: CreateNodeInput, context: CommandContext) => {
+    const prepare = (input: CreateNodeInput, context: CommandContext, avoidOverlap = false) => {
         context.signal.throwIfAborted();
         if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
         const entry = pluginRegistry.query(nodes, context.scope).find((item) => item.value.type === input.type);
@@ -21,6 +22,7 @@ export function registerCanvasNodeCreation(session: CanvasSession) {
         if (!entry) throw new PluginError("PLUGIN_NOT_FOUND");
         entry.assertActive();
         const node = createCanvasNode(input.type, input.position);
+        if (avoidOverlap) node.position = findNearbyNodePosition(node, graph.nodes);
         const connection = input.connection && normalizeConnection(input.connection.nodeId, node.id, [...graph.nodes, node], input.connection.handleType);
         if (input.connection && !connection) throw new PluginError("PLUGIN_OPERATION_FAILED");
         return { entry, node, connection };
@@ -30,7 +32,7 @@ export function registerCanvasNodeCreation(session: CanvasSession) {
         title: "创建节点",
         enabled: (input, context) => { prepare(input, context); return true; },
         run: async (input, context) => {
-            const { entry, node, connection } = prepare(input, context);
+            const { entry, node, connection } = prepare(input, context, true);
             return pluginRegistry.track(entry, async () => {
                 const signal = AbortSignal.any([context.signal, session.signal, entry.signal]);
                 let committed = false;

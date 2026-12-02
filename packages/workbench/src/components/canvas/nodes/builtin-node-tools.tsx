@@ -1,7 +1,7 @@
 import { Hand, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasUngroupNodes, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isImageCanvasNode } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { getNodeDefinition } from "@workbench/lib/canvas/node-registry";
 import { hostActions, runNodeCommand } from "@workbench/lib/canvas/host-actions";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
@@ -27,7 +27,7 @@ export function registerBuiltinNodeTools() {
     ];
     const disposers = tools.map(([id, resolve]) => builtinPlugin.extensions.contribute(nodeTools, {
         id: `builtin:${id}`,
-        value: { resolve: (ctx) => ctx.node.type === CanvasNodeType.Image || ctx.node.type === CanvasNodeType.Video || ctx.node.type === CanvasNodeType.Audio ? null : resolve(ctx) },
+        value: { resolve: (ctx) => isImageCanvasNode(ctx.node.type) || ctx.node.type === CanvasNodeType.Video || ctx.node.type === CanvasNodeType.Audio ? null : resolve(ctx) },
     }));
     return () => { for (const dispose of disposers) dispose(); };
 }

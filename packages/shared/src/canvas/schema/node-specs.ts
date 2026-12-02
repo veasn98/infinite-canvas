@@ -10,6 +10,8 @@ type CanvasNodeSpec = {
 export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Image]: { width: 340, height: 240, title: "图片" },
     [CanvasNodeType.Text]: { width: 340, height: 240, title: "文本" },
+    [CanvasNodeType.Character]: { width: 340, height: 240, title: "角色" },
+    [CanvasNodeType.Scene]: { width: 340, height: 240, title: "场景" },
     [CanvasNodeType.Video]: { width: 420, height: 236, title: "视频" },
     [CanvasNodeType.Audio]: { width: 340, height: 120, title: "音频" },
     [CanvasNodeType.Group]: { width: 760, height: 480, title: "组" },
@@ -23,6 +25,14 @@ export const NODE_SPECS = {
     [CanvasNodeType.Text]: {
         width: 340, height: 240, title: NODE_DEFAULT_SIZE[CanvasNodeType.Text].title,
         metadata: { content: "", status: "idle", fontSize: 14 },
+    },
+    [CanvasNodeType.Character]: {
+        ...NODE_DEFAULT_SIZE[CanvasNodeType.Character],
+        metadata: { mediaKind: "image", content: "", status: "idle" },
+    },
+    [CanvasNodeType.Scene]: {
+        ...NODE_DEFAULT_SIZE[CanvasNodeType.Scene],
+        metadata: { mediaKind: "image", content: "", status: "idle" },
     },
     [CanvasNodeType.Video]: {
         width: 420, height: 236, title: NODE_DEFAULT_SIZE[CanvasNodeType.Video].title,

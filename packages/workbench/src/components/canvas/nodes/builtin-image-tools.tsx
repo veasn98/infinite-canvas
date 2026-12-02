@@ -1,7 +1,7 @@
 import { Brush, Camera, Upload, Copy, Download, FileText, FolderPlus, Grid2x2, Info, Lock, LockOpen, Maximize2, RefreshCw, Scissors, Trash2, ZoomIn } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodePreviewImage, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { isImageCanvasNode } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
 import { hasNodeMedia } from "@workbench/lib/media-source";
 import { readNodeResource } from "@workbench/lib/canvas/node-registry";
@@ -33,7 +33,7 @@ export function registerBuiltinImageTools() {
     ];
     const disposers = tools.map(([id, resolve]) => builtinPlugin.extensions.contribute(nodeTools, {
         id: `builtin:image-${id}`,
-        value: { resolve: (ctx) => ctx.node.type === CanvasNodeType.Image ? resolve(ctx) : null },
+        value: { resolve: (ctx) => isImageCanvasNode(ctx.node.type) ? resolve(ctx) : null },
     }));
     return () => { for (const dispose of disposers) dispose(); };
 }

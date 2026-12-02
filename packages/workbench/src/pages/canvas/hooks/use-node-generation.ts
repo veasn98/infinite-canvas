@@ -9,7 +9,9 @@ import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { commands, nodeGenerate, nodeRetry, nodeStop, nodeOpenPanel, nodeSetTextContent } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plugins";
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
-import { CanvasNodeType, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeImage, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { canvasStylePrompt } from "@workbench/stores/use-canvas-style-store";
+import { storyAssetFolderIds } from "@infinite-canvas/shared/sync-records";
+import { CanvasNodeType, isImageCanvasNode, isStoryReferenceNode, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeImage, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import type { CanvasSession } from "@workbench/lib/canvas/canvas-session";
@@ -366,7 +368,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 const panel = capturePanel(nodeId);
                 const scene = prompt;
                 if (!scene) throw new PluginError("PLUGIN_OPERATION_FAILED");
-                const fullPrompt = (builtinPanel.promptPrefix || "") + scene;
+                const fullPrompt = canvasStylePrompt(session.projectId, (builtinPanel.promptPrefix || "") + scene);
                 const fixedRatio = builtinPanel.imageAspectRatio;
                 const scale = inferMediaScale(generationConfig.size);
                 const imageConfig = fixedRatio ? { ...generationConfig, size: computeMediaSize(scale === "auto" ? "2k" : scale, fixedRatio) } : generationConfig;
@@ -403,9 +405,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             const sourceTextContent = sourceNode.type === CanvasNodeType.Text ? sourceNode.metadata?.content || "" : "";
             const editingTextNode = mode === "text" && Boolean(sourceTextContent);
             const sourceResource = readNodeResource(sourceNode, "execute", commandContext.scope);
-            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : prompt, commandContext.scope);
+            const styledPrompt = mode === "image" || mode === "video" ? canvasStylePrompt(session.projectId, prompt) : prompt;
+            const generationContext = buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, editingTextNode ? `请根据要求修改以下文本。\n\n原文：\n${sourceTextContent}\n\n修改要求：\n${prompt}` : styledPrompt, commandContext.scope);
             const webVideoSubmissionId = mode === "video" && !models.tasks ? crypto.randomUUID() : undefined;
-            const target = sourceNode.type === mode ? sourceNode : createCanvasNode(mode, {
+            const target = (sourceNode.type === mode || mode === "image" && isImageCanvasNode(sourceNode.type)) ? sourceNode : createCanvasNode(mode, {
                 x: sourceNode.position.x + sourceNode.width + 96 + getNodeSpec(mode).width / 2,
                 y: sourceNode.position.y + sourceNode.height / 2,
             });
@@ -443,7 +446,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         images: imageIds.map((id) => ({ id, status: NODE_STATUS_LOADING, content: "", naturalWidth: 0, naturalHeight: 0, bytes: 0, mimeType: "" })),
                         primaryImageId: undefined,
                     });
-                    generationRequestsRef.current.get(rootId)!.mediaTarget = { revision: session.getSnapshot().revision, type: CanvasNodeType.Image, originType: sourceNode.type };
+                    generationRequestsRef.current.get(rootId)!.mediaTarget = { revision: session.getSnapshot().revision, type: target.type, originType: sourceNode.type };
                     setDialogNodeId(nodeId);
 
                     let hasFailure = false;
@@ -661,7 +664,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 await handleGenerateNode(node.id, "text", node.metadata?.composerContent ?? node.metadata?.prompt ?? "", commandContext);
                 return;
             }
-            const savedImageMetadata = node.type === CanvasNodeType.Image ? node.metadata : undefined;
+            const savedImageMetadata = isImageCanvasNode(node.type) ? node.metadata : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
             const generationConfig =
                 hasSavedImageMetadata && savedImageMetadata
@@ -769,7 +772,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                         const imageSize = imageId && item.metadata?.freeResize ? { width: item.width, height: item.height } : imageId ? fitNodeSize(uploadedImage.width, uploadedImage.height, edge, edge) : fitNodeSize(uploadedImage.width, uploadedImage.height, imageConfig.width, imageConfig.height);
                         return {
                             ...item,
-                            type: CanvasNodeType.Image,
+                            type: isStoryReferenceNode(node.type) ? node.type : CanvasNodeType.Image,
                             ...(makePrimary ? { width: imageSize.width, height: imageSize.height, ...(imageId ? { position: { x: item.position.x + item.width / 2 - imageSize.width / 2, y: item.position.y + item.height / 2 - imageSize.height / 2 } } : {}) } : {}),
                             metadata: {
                                 ...item.metadata,
@@ -841,7 +844,11 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             if (resource?.kind === "text") {
                 const content = resource.text;
                 if (!content) throw new PluginError("PLUGIN_OPERATION_FAILED");
-                addAsset({ kind: "text", title: node.metadata?.prompt?.slice(0, 24) || "画布文本", coverUrl: "", source: "Canvas", data: { content }, metadata: { source: "canvas", nodeId: node.id } });
+                addAsset({
+                    kind: "text", title: node.metadata?.prompt?.slice(0, 24) || "画布文本",
+                    coverUrl: "", source: "Canvas", data: { content },
+                    metadata: { source: "canvas", nodeId: node.id },
+                });
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
                 return;
             }
@@ -861,7 +868,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
             addAsset({
                 kind: "image",
-                title: node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                title: isStoryReferenceNode(node.type) ? node.title : node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                ...(isStoryReferenceNode(node.type) && { folderId: storyAssetFolderIds[node.type] }),
                 coverUrl: "",
                 source: "Canvas",
                 data: {
@@ -908,7 +916,10 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 else await handlers.current.stopGenerationByRunningId(nodeId);
             } },
             { command: nodeOpenPanel, title: "打开节点面板", run: ({ nodeId }, context) => { getNode(nodeId, context); setDialogNodeId(nodeId); } },
-            { command: nodeSetTextContent, title: "编辑文本内容", enabled: ({ nodeId }, context) => getNode(nodeId, context).type === CanvasNodeType.Text, run: ({ nodeId, content }, context) => {
+            { command: nodeSetTextContent, title: "编辑文本内容", enabled: ({ nodeId }, context) => {
+                const { type } = getNode(nodeId, context);
+                return type === CanvasNodeType.Text;
+            }, run: ({ nodeId, content }, context) => {
                 return setTextNodeContent(getNode(nodeId, context), content, (ops) => commitHostTransaction(context.canvas!, ops), generationRequestsRef.current);
             } },
         ];

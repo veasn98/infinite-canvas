@@ -1,7 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import { Image as ImageIcon, Video } from "lucide-react";
 import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
-import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { isImageCanvasNode, CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { hasNodeMedia } from "@workbench/lib/media-source";
@@ -12,12 +12,12 @@ export function CanvasHoverPreview({ node, size }: { node: ReadonlyCanvasNode | 
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
-    const media = node && (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) && hasNodeMedia(node) ? node : null;
+    const media = node && (isImageCanvasNode(node.type) || node.type === CanvasNodeType.Video) && hasNodeMedia(node) ? node : null;
     const retainedPreviewRef = useRef<{ video: boolean; src?: string; title: string; width: number; height: number } | null>(null);
     // 收起时保留最后的画面，让原有透明度与缩放动画完整结束。
     if (media) {
         const previewSize = fitNodeSize(media.metadata?.naturalWidth || media.width, media.metadata?.naturalHeight || media.height, size.width * 0.9, size.height * 0.9);
-        retainedPreviewRef.current = { video: media.type === CanvasNodeType.Video, src: media.type === CanvasNodeType.Image ? previewUrlFor(media.metadata?.storageKey) : undefined, title: media.title, ...previewSize };
+        retainedPreviewRef.current = { video: media.type === CanvasNodeType.Video, src: isImageCanvasNode(media.type) ? previewUrlFor(media.metadata?.storageKey) : undefined, title: media.title, ...previewSize };
     }
     const retained = retainedPreviewRef.current;
     const Placeholder = retained?.video ? Video : ImageIcon;

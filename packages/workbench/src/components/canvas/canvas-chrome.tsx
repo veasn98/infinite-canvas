@@ -6,26 +6,11 @@ import type { CanvasViewController } from "@workbench/lib/canvas/canvas-view";
 import { bindHostActions } from "@workbench/lib/canvas/host-actions";
 import { canvasThemes } from "@workbench/lib/canvas-theme";
 import { useThemeStore } from "@workbench/stores/use-theme-store";
+import { canvasBindings, canvasShortcutActions, canvasShortcutFromEvent, isCanvasModifier, useCanvasShortcutStore, type CanvasShortcutAction } from "@workbench/stores/use-canvas-shortcut-store";
 import { CanvasTopBar } from "./canvas-top-bar";
 import { CanvasZoomControls } from "./canvas-zoom-controls";
 
-const shortcuts = [
-    { keys: ["Ctrl / Space", "拖动"], value: "临时切换选择 / 移动" },
-    { keys: ["滚轮"], value: "缩放画布" },
-    { keys: ["缩放滑杆"], value: "精确调整缩放" },
-    { keys: ["拖动"], value: "框选多个节点" },
-    { keys: ["Shift / Cmd", "点击"], value: "追加选择节点" },
-    { keys: ["Ctrl / Cmd", "A"], value: "全选节点" },
-    { keys: ["Ctrl / Cmd", "C / V"], value: "复制 / 粘贴节点，或粘贴剪切板文本/图片" },
-    { keys: ["Ctrl / Cmd", "G"], value: "将选中节点打组" },
-    { keys: ["Ctrl / Cmd", "Shift", "G"], value: "解散选中的组" },
-    { keys: ["Ctrl / Cmd", "Z"], value: "撤销" },
-    { keys: ["Ctrl / Cmd", "Shift", "Z"], value: "重做" },
-    { keys: ["Ctrl / Cmd", "Y"], value: "重做" },
-    { keys: ["Delete / Backspace"], value: "删除选中" },
-    { keys: ["Esc"], value: "取消选择并关闭浮层" },
-    { keys: ["拖入图片/视频/音频"], value: "上传到画布" },
-];
+const actions = Object.keys(canvasShortcutActions) as CanvasShortcutAction[];
 
 export function CanvasChrome({ session, view }: { session: CanvasSession; view: CanvasViewController }) {
     const [open, setOpen] = useState(false);
@@ -39,7 +24,10 @@ export function CanvasChrome({ session, view }: { session: CanvasSession; view: 
         <Dialog.Root open={open} onOpenChange={setOpen}>
             <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-[1000] bg-black/45" />
-                <Dialog.Content aria-describedby={undefined}
+                <Dialog.Content aria-describedby={undefined} data-canvas-shortcuts-ignore
+                    onEscapeKeyDown={(event) => {
+                        if (document.activeElement?.hasAttribute("data-recording-shortcut")) event.preventDefault();
+                    }}
                     onOpenAutoFocus={() => { opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; }}
                     onCloseAutoFocus={(event) => {
                         event.preventDefault();
@@ -49,18 +37,99 @@ export function CanvasChrome({ session, view }: { session: CanvasSession; view: 
                     <Dialog.Title className="mb-2 shrink-0 text-base font-semibold">快捷键</Dialog.Title>
                     <Dialog.Close aria-label="关闭" className="absolute right-3 top-3 grid size-8 cursor-pointer place-items-center rounded text-current/50 transition hover:bg-muted hover:text-current"><X aria-hidden className="size-5" /></Dialog.Close>
                     <div className="thin-scrollbar min-h-0 space-y-2 overflow-y-auto border-t pt-4 text-sm" style={{ borderColor: theme.node.stroke }}>
-                        {shortcuts.map(({ keys, value }) => <div key={keys.join("+")} className="grid grid-cols-[minmax(0,1fr)_120px] items-center gap-6 rounded-lg px-1 py-1.5">
-                            <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                                {keys.map((key, index) => <span key={key} className="flex items-center gap-1.5">
-                                    {index ? <span className="text-xs opacity-35">+</span> : null}
-                                    <kbd className="min-w-9 rounded-md border px-2.5 py-1.5 text-center text-xs font-medium leading-none shadow-[inset_0_-1px_0_rgba(0,0,0,.08),0_1px_2px_rgba(0,0,0,.06)]" style={{ borderColor: theme.node.stroke, background: theme.toolbar.panel, color: theme.node.text }}>{key}</kbd>
-                                </span>)}
-                            </span>
-                            <span className="text-right text-sm opacity-55">{value}</span>
-                        </div>)}
+                        {open && <CanvasShortcutEditor />}
                     </div>
                 </Dialog.Content>
             </Dialog.Portal>
         </Dialog.Root>
+    </>;
+}
+
+function CanvasShortcutEditor() {
+    const bindings = useCanvasShortcutStore((state) => state.bindings);
+    const setBindings = useCanvasShortcutStore((state) => state.setBindings);
+    const resetAll = useCanvasShortcutStore((state) => state.resetAll);
+    const [recording, setRecording] = useState<{ action: CanvasShortcutAction; index: number } | null>(null);
+    const [error, setError] = useState("");
+
+    const save = (action: CanvasShortcutAction, next: string[]) => {
+        const conflict = actions.find((other) => other !== action
+            && !((action === "temporaryTool" && other === "addToSelection") || (action === "addToSelection" && other === "temporaryTool"))
+            && canvasBindings(other, bindings).some((shortcut) => next.includes(shortcut)));
+        if (conflict) {
+            setError(`该按键已用于「${canvasShortcutActions[conflict].label}」。`);
+            return;
+        }
+        setBindings(action, next);
+        setRecording(null);
+        setError("");
+    };
+
+    return <>
+        <div className="flex items-start justify-between gap-3 pb-2">
+            <p className="text-xs opacity-65">点击现有按键可修改，或为同一操作添加多个按键。</p>
+            <button type="button" className="shrink-0 text-xs hover:underline" onClick={() => {
+                resetAll(); setRecording(null); setError("");
+            }}>恢复全部默认</button>
+        </div>
+        {actions.map((action) => {
+            const shortcuts = canvasBindings(action, bindings);
+            const active = recording?.action === action ? recording : null;
+            const start = (index: number) => {
+                setRecording({ action, index });
+                setError("");
+            };
+            return <div key={action} className="space-y-2 rounded-lg border border-current/15 p-3">
+                <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{canvasShortcutActions[action].label}</span>
+                    <button type="button" className="text-xs opacity-70 hover:underline disabled:opacity-35"
+                        disabled={shortcuts.join("|") === canvasShortcutActions[action].defaults.join("|")}
+                        onClick={() => save(action, canvasShortcutActions[action].defaults)}>恢复默认</button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                    {shortcuts.map((shortcut, index) => <span key={shortcut} className="inline-flex items-center rounded-md border border-current/15">
+                        <button type="button" className="px-2 py-1 text-xs hover:bg-current/10" onClick={() => start(index)}
+                            aria-label={`修改${canvasShortcutActions[action].label}的 ${shortcut}`}>{shortcut}</button>
+                        <button type="button" className="p-1 hover:bg-current/10" aria-label={`移除 ${shortcut}`} onClick={() => {
+                            setBindings(action, shortcuts.filter((_, item) => item !== index));
+                            setRecording(null); setError("");
+                        }}><X className="size-3" /></button>
+                    </span>)}
+                    <button type="button" className="px-1 py-1 text-xs hover:underline" onClick={() => start(shortcuts.length)}>添加按键</button>
+                </div>
+                {active && <label className="flex flex-wrap items-center gap-2 text-xs">
+                    {active.index < shortcuts.length ? `替换 ${shortcuts[active.index]}` : "录制新按键"}
+                    <input key={active.index} autoFocus readOnly data-recording-shortcut placeholder="按下按键"
+                        className="w-28 rounded-md border bg-transparent px-2 py-1"
+                        onKeyDown={(event) => {
+                            if (event.key === "Tab" || event.nativeEvent.isComposing) return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (event.repeat) return;
+                            const shortcut = canvasShortcutFromEvent(event.nativeEvent);
+                            if (!shortcut) return;
+                            if (action === "addToSelection" && !isCanvasModifier(shortcut)) {
+                                setError("追加选择可设置 Ctrl、Alt、Shift 或 Cmd。");
+                                return;
+                            }
+                            if (action === "temporaryTool" && shortcut.includes("+")) {
+                                setError("临时切换需要设置一个可按住的单键。");
+                                return;
+                            }
+                            if (action !== "temporaryTool" && action !== "addToSelection" && isCanvasModifier(shortcut)) return;
+                            if (shortcuts.some((item, index) => item === shortcut && index !== active.index)) {
+                                setError("这个按键已添加。");
+                                return;
+                            }
+                            const next = [...shortcuts];
+                            next[active.index] = shortcut;
+                            save(action, next);
+                        }} />
+                    <button type="button" className="hover:underline" onClick={() => { setRecording(null); setError(""); }}>取消</button>
+                </label>}
+                {error && (active || !recording && action === actions[0]) && <p role="alert" className="text-xs text-destructive">{error}</p>}
+            </div>;
+        })}
+        <p className="pt-2 text-xs opacity-65">滚轮缩放，空白处拖动框选，拖入媒体文件可上传到画布。</p>
     </>;
 }

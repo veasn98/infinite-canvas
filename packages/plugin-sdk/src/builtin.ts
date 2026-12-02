@@ -153,8 +153,8 @@ export const canvasInsertAsset = defineCommand({
     id: "builtin:canvas-insert-asset", scope: "project",
     input: z.object({
         asset: z.discriminatedUnion("kind", [
-            z.object({ kind: z.literal("text"), title: z.string(), content: z.string() }).strict(),
-            mediaAsset.extend({ kind: z.literal("image") }),
+            z.object({ kind: z.literal("text"), title: z.string(), content: z.string(), nodeType: z.enum(["character", "scene"]).optional() }).strict(),
+            mediaAsset.extend({ kind: z.literal("image"), nodeType: z.enum(["character", "scene"]).optional() }),
             mediaAsset.extend({ kind: z.literal("video") }),
             mediaAsset.extend({ kind: z.literal("audio") }),
         ]).refine((asset) => asset.kind === "text" || Boolean(asset.storageKey || asset.url)),

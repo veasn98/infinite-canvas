@@ -3,8 +3,15 @@ import { pluginJsonSchema, projectDomainDeclarationSchema, type PluginJsonValue 
 
 export enum CanvasNodeType {
     Image = "image", Text = "text", Video = "video", Audio = "audio", Group = "group",
+    Character = "character", Scene = "scene",
 }
 export type CanvasNodeTypeId = CanvasNodeType | (string & {});
+export function isStoryReferenceNode(type: CanvasNodeTypeId): type is CanvasNodeType.Character | CanvasNodeType.Scene {
+    return type === CanvasNodeType.Character || type === CanvasNodeType.Scene;
+}
+export function isImageCanvasNode(type: CanvasNodeTypeId) {
+    return type === CanvasNodeType.Image || isStoryReferenceNode(type);
+}
 export const positionSchema = z.object({ x: z.number().finite(), y: z.number().finite() });
 export type Position = z.infer<typeof positionSchema>;
 export const nodeStatusSchema = z.enum(["idle", "success", "loading", "error"]);

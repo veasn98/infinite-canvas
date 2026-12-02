@@ -2,7 +2,7 @@ import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { nanoid } from "nanoid";
 import type { CanvasSnapshot, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { canvasImportMedia, commands, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
-import { CanvasNodeType, type CanvasGraph, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isStoryReferenceNode, type CanvasGraph, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasGenerationRequest } from "@workbench/lib/canvas/node-generation-state";
@@ -83,11 +83,12 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                     if (index === 0 && replaced) return {
                         ...media,
                         id: replaced.id,
+                        ...(media.type === CanvasNodeType.Image && isStoryReferenceNode(replaced.type) && { type: replaced.type, title: replaced.title }),
                         position: media.type === CanvasNodeType.Image ? { ...replaced.position } : {
                             x: replaced.position.x + replaced.width / 2 - media.width / 2,
                             y: replaced.position.y + replaced.height / 2 - media.height / 2,
                         },
-                        metadata: { ...media.metadata, ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId }) },
+                        metadata: { ...media.metadata, ...(media.type === CanvasNodeType.Image && isStoryReferenceNode(replaced.type) && { mediaKind: "image" as const }), ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId }) },
                     };
                     if (source) {
                         const output = { ...media, id: nanoid(), position: { x: source.position.x + source.width + 32, y: outputY! } };

@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { defaultAssetFolderId } from "@infinite-canvas/shared/sync-records";
 import type { Asset, AssetFolder } from "@workbench/stores/use-asset-store";
 import { AssetDialog } from "./asset-dialog";
-import { assetFolderId, defaultAssetFolder, folderChildren, folderDescendantIds, folderPath } from "@workbench/lib/asset-folders";
+import { assetFolderId, builtinAssetFolders, folderChildren, folderDescendantIds, folderPath } from "@workbench/lib/asset-folders";
 
 export function AssetFolderNameDialog({ open, title, initialName, onClose, onSubmit }: {
     open: boolean;
@@ -62,7 +62,7 @@ export function AssetFolderMoveDialog({ open, folders, target, onClose, onMove }
     const movingFolder = target.kind === "folder" ? target.folder : null;
     const blocked = movingFolder ? new Set([movingFolder.id, ...folderDescendantIds(folders, movingFolder.id)]) : new Set<string>();
     const path = browsing ? folderPath(folders, browsing) : [];
-    const visible = (browsing ? folderChildren(folders, browsing) : [defaultAssetFolder, ...folderChildren(folders, null)])
+    const visible = (browsing ? folderChildren(folders, browsing) : [...builtinAssetFolders, ...folderChildren(folders, null)])
         .filter((folder) => !blocked.has(folder.id));
     const enter = (folderId: string) => {
         setBrowsing(folderId);

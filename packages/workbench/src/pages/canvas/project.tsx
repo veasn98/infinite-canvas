@@ -2,7 +2,7 @@ import { models } from "@workbench/services/api/models/runtime";
 import { PluginPanels } from "@workbench/components/plugins/plugin-contributions";
 import { getPluginErrorMessage, PluginError } from "@infinite-canvas/shared/plugins";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type SetStateAction } from "react";
-import type { DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, DragEvent as ReactDragEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Group, LoaderCircle, Video } from "lucide-react";
 import { saveAs } from "file-saver";
@@ -29,6 +29,7 @@ import { CanvasSidePanel } from "@workbench/components/canvas/canvas-side-panel"
 import { CanvasHoverPreview } from "@workbench/components/canvas/canvas-hover-preview";
 import { CanvasChrome } from "@workbench/components/canvas/canvas-chrome";
 import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasSidePanelStore } from "@workbench/stores/use-canvas-side-panel-store";
 import { useCanvasProjectActions } from "@workbench/hooks/use-canvas-project-actions";
 import { CanvasSession } from "@workbench/lib/canvas/canvas-session";
 import { canvasApply, canvasUndo, canvasRedo, canvasSelect, canvasViewport, canvasFocusNode, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, commands, nodePreviewImage, canvasImportMedia, canvasInsertAsset } from "@infinite-canvas/plugin-sdk/builtin";
@@ -52,6 +53,7 @@ import { useNodeInfo } from "@workbench/pages/canvas/hooks/use-node-info";
 import { useCanvasClearConfirmation } from "@workbench/pages/canvas/hooks/use-canvas-clear-confirmation";
 import { useCanvasProjectExport } from "@workbench/pages/canvas/hooks/use-canvas-project-export";
 import { useCanvasProjectMenu } from "@workbench/pages/canvas/hooks/use-canvas-project-menu";
+import { addsToCanvasSelection, isCanvasShortcutExcluded, matchesCanvasShortcut } from "@workbench/stores/use-canvas-shortcut-store";
 import { registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
 import { registerCanvasAssetInsert } from "@workbench/lib/canvas/asset-insert";
 import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
@@ -76,7 +78,7 @@ import { getNodeDefinition, useNodeRegistryVersion } from "@workbench/lib/canvas
 import { registerBuiltinNodes } from "@workbench/components/canvas/nodes/builtin-nodes";
 import { CanvasRefreshShell } from "@workbench/components/canvas/canvas-refresh-shell";
 import { ConnectionCreateMenu, NodeCreateMenu, type PendingConnectionCreate } from "@workbench/components/canvas/canvas-create-menus";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { CanvasNodeType, isStoryReferenceNode, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { type ConnectionHandle, type ContextMenuState, type SelectionBox, type ViewportTransform } from "@workbench/types/canvas";
 import { pasteSystemClipboard } from "./clipboard";
 
@@ -106,7 +108,12 @@ export default function CanvasPage() {
         if (!hydrated || deletionStatus) return;
         const project = useCanvasStore.getState().openProject(projectId);
         if (!project) { navigate("/canvas", { replace: true }); return; }
-        const nodes = resetInterruptedGeneration(project.nodes, projectId, Boolean(models.tasks));
+        const compatibleNodes = project.nodes.map((node) => {
+            if (!isStoryReferenceNode(node.type) || node.metadata?.mediaKind === "image") return node;
+            const description = node.metadata?.content || node.metadata?.prompt;
+            return { ...node, metadata: { ...node.metadata, mediaKind: "image" as const, content: "", prompt: description, composerContent: description, status: "idle" as const } };
+        });
+        const nodes = resetInterruptedGeneration(compatibleNodes, projectId, Boolean(models.tasks));
         const restored = { ...project, nodes };
         if (nodes.some((node, i) => node !== project.nodes[i])) useCanvasStore.getState().updateProject(projectId, { nodes });
         const session = new CanvasSession({ project: restored, store: useCanvasStore.getState() });
@@ -130,6 +137,10 @@ export default function CanvasPage() {
 }
 
 function InfiniteCanvasPage({ project, session }: { project: CanvasProject; session: CanvasSession }) {
+    useLayoutEffect(() => {
+        useCanvasSidePanelStore.getState().openPanel();
+    }, []);
+
     const commandOptions = useMemo(() => ({ session, scope: Object.freeze({ ...workspaceBinding, kind: "project" as const, projectId: session.projectId, signal: session.signal }), source: { kind: "ui" as const } }), [session]);
     const commitCanvas = useCallback((ops: CanvasDocumentOp[], nodeIds?: string[]) => {
         const pending = executeCommand(canvasApply, { ops, ...(nodeIds ? { selection: { nodeIds, connectionId: null } } : {}) }, commandOptions);
@@ -166,6 +177,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const currentProject = useCanvasStore((state) => state.projects.find((project) => project.id === projectId));
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
+    const canvasColors = useThemeStore((state) => state.canvasColors);
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     const { nodes, connections, viewport } = snapshot;
     const setNodes = useCallback((value: SetStateAction<CanvasNodeData[]>) => {
@@ -203,7 +215,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         if (!backgroundMenu) return;
         const close = () => setBackgroundMenu(null);
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key === "Escape") close();
+            if (matchesCanvasShortcut(event, "cancelSelection") && !isCanvasShortcutExcluded(event.target)) close();
         };
         window.addEventListener("pointerdown", close);
         window.addEventListener("resize", close);
@@ -378,7 +390,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const getCanvasCenter = view?.getCenter;
 
-    useCanvasProjectMenu(session);
+    const returnHome = useCanvasProjectMenu(session);
     useCanvasProjectExport(session);
     useMediaPicker(session, getCanvasCenter);
     useLayoutEffect(() => getCanvasCenter ? registerCanvasCreationMenus(session, getCanvasCenter) : undefined, [session, getCanvasCenter]);
@@ -588,7 +600,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     useEffect(() => {
         if (!referencePickerNodeId) return;
         const exit = (event: KeyboardEvent) => {
-            if (event.key !== "Escape") return;
+            if (!matchesCanvasShortcut(event, "cancelSelection") || event.isComposing || isCanvasShortcutExcluded(event.target)) return;
             event.preventDefault();
             event.stopImmediatePropagation();
             exitNodeReferenceSelection();
@@ -680,17 +692,18 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             if (event.button !== 0) return;
 
             const world = screenToCanvas(event.clientX, event.clientY);
+            const additive = addsToCanvasSelection(event, true);
             const nextSelectionBox = {
                 startWorldX: world.x,
                 startWorldY: world.y,
                 currentWorldX: world.x,
                 currentWorldY: world.y,
-                additive: event.shiftKey,
-                initialSelectedNodeIds: event.shiftKey ? Array.from(selectedNodeIdsRef.current) : [],
+                additive,
+                initialSelectedNodeIds: additive ? Array.from(selectedNodeIdsRef.current) : [],
             };
             selectionBoxRef.current = nextSelectionBox;
             setSelectionBox(nextSelectionBox);
-            if (!event.shiftKey) {
+            if (!additive) {
                 setSelectedNodeIds(new Set());
             }
 
@@ -701,9 +714,9 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     // Selection-only logic shared by the bubbling drag entry point and outer capture handler.
     // Returns the single target ID after the click, or null for multi-selection or deselection, to sync the toolbar.
-    const selectNodeByEvent = useCallback((event: Pick<ReactMouseEvent, "shiftKey" | "metaKey" | "ctrlKey">, nodeId: string) => {
+    const selectNodeByEvent = useCallback((event: Pick<ReactMouseEvent, "shiftKey" | "metaKey" | "ctrlKey" | "altKey">, nodeId: string) => {
         const nextSelected = new Set(selectedNodeIdsRef.current);
-        if (event.shiftKey || event.metaKey || event.ctrlKey) {
+        if (addsToCanvasSelection(event)) {
             if (nextSelected.has(nodeId)) nextSelected.delete(nodeId);
             else nextSelected.add(nodeId);
         } else if (!nextSelected.has(nodeId)) {
@@ -890,6 +903,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     if (intersects) nextSelected.add(node.id);
                 });
 
+            const additive = addsToCanvasSelection(event, true);
             const nextSelectionBox = { ...currentSelection, currentWorldX: world.x, currentWorldY: world.y };
             selectionBoxRef.current = nextSelectionBox;
             setSelectionBox(nextSelectionBox);
@@ -945,28 +959,28 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
-            const target = event.target instanceof Element ? event.target : null;
-            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement || target?.closest("[contenteditable='true'],[data-canvas-no-zoom],[data-canvas-shortcuts-ignore],[role='dialog'][aria-modal='true']")) return;
+            if (event.defaultPrevented || event.isComposing) return;
+            if (isCanvasShortcutExcluded(event.target)) return;
 
-            const key = event.key.toLowerCase();
-            const isModifierShortcut = event.metaKey || event.ctrlKey;
-
-            if (isModifierShortcut && key === "c" && window.getSelection()?.toString()) return;
-
-            if (isModifierShortcut && !event.altKey && key === "z") {
+            if (matchesCanvasShortcut(event, "returnHome")) {
                 event.preventDefault();
-                if (event.shiftKey) redoCanvas();
-                else undoCanvas();
+                if (!event.repeat) void returnHome();
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "y") {
+            if (matchesCanvasShortcut(event, "undo")) {
+                event.preventDefault();
+                undoCanvas();
+                return;
+            }
+
+            if (matchesCanvasShortcut(event, "redo")) {
                 event.preventDefault();
                 redoCanvas();
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "a") {
+            if (matchesCanvasShortcut(event, "selectAll")) {
                 event.preventDefault();
                 setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
                 setSelectedConnectionId(null);
@@ -975,14 +989,15 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "g") {
-                if (event.shiftKey) {
-                    if (canUngroupSelectedNodes(selectedNodeIdsRef.current, nodesRef.current)) {
-                        event.preventDefault();
-                        void executeCommand(canvasUngroupNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
-                    }
-                    return;
+            if (matchesCanvasShortcut(event, "ungroup")) {
+                if (canUngroupSelectedNodes(selectedNodeIdsRef.current, nodesRef.current)) {
+                    event.preventDefault();
+                    void executeCommand(canvasUngroupNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
                 }
+                return;
+            }
+
+            if (matchesCanvasShortcut(event, "group")) {
                 if (canGroupSelectedNodes(selectedNodeIdsRef.current, nodesRef.current)) {
                     event.preventDefault();
                     void executeCommand(canvasGroupNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
@@ -990,27 +1005,36 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "c") {
+            if (matchesCanvasShortcut(event, "copy")) {
+                if ((event.ctrlKey || event.metaKey) && event.code === "KeyC" && window.getSelection()?.toString()) return;
                 event.preventDefault();
                 void copySelectedNodes();
                 return;
             }
 
-            if (isModifierShortcut && !event.altKey && key === "v") {
+            if (matchesCanvasShortcut(event, "paste")) {
                 event.preventDefault();
                 void pasteClipboard();
                 return;
             }
 
-            if (event.key === "Delete" || event.key === "Backspace") {
-                if (selectedNodeIdsRef.current.size) {
-                    void executeCommand(canvasDeleteNodes, { nodeIds: [...selectedNodeIdsRef.current] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
-                } else if (selectedConnectionId) {
-                    void executeCommand(canvasApply, { ops: [{ type: "delete_connections", ids: [selectedConnectionId] }] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
+            if (matchesCanvasShortcut(event, "deleteSelection")) {
+                const { nodeIds, connectionId } = session.getSnapshot().selection;
+                if (!nodeIds.length && !connectionId) return;
+                event.preventDefault();
+                if (event.repeat) return;
+                selectionBoxRef.current = null;
+                setSelectionBox(null);
+                if (nodeIds.length) {
+                    void executeCommand(canvasDeleteNodes, { nodeIds: [...nodeIds] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
+                } else if (connectionId) {
+                    void executeCommand(canvasApply, { ops: [{ type: "delete_connections", ids: [connectionId] }] }, commandOptions).catch((error) => { if (!session.signal.aborted) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error); });
                 }
+                return;
             }
 
-            if (event.key === "Escape") {
+            if (matchesCanvasShortcut(event, "cancelSelection")) {
+                event.preventDefault();
                 setSelectedNodeIds(new Set());
                 setSelectedConnectionId(null);
                 setContextMenu(null);
@@ -1027,7 +1051,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [commandOptions, copySelectedNodes, nodeInfo, pasteClipboard, redoCanvas, selectedConnectionId, session, setConnecting, undoCanvas]);
+    }, [commandOptions, copySelectedNodes, nodeInfo, pasteClipboard, redoCanvas, returnHome, session, setConnecting, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -1120,7 +1144,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     }, []);
 
     return (
-        <main className="isolate flex h-full min-h-0 overflow-hidden" style={{ background: theme.canvas.background, color: theme.node.text }}>
+        <main className="isolate flex h-full min-h-0 overflow-hidden" style={{
+            "--canvas-canvas-background": canvasColors.background,
+            "--canvas-canvas-dot": canvasColors.grid,
+            "--canvas-canvas-line": canvasColors.grid,
+            background: theme.canvas.background,
+            color: theme.node.text,
+        } as CSSProperties}>
             {view ? <CanvasSidePanel view={view} /> : null}
             <section className="relative min-w-0 flex-1 overflow-hidden">
                 {view ? <CanvasChrome session={session} view={view} /> : null}

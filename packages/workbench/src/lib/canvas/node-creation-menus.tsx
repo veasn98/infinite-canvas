@@ -1,4 +1,4 @@
-import { Group, ImageIcon, List, Music2, Type, Video } from "lucide-react";
+import { Group, ImageIcon, List, Music2, Type, UserRound, Mountain, Video } from "lucide-react";
 import type { CanvasNodeDefinition, PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { menus, nodeCreate } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -27,6 +27,8 @@ export function registerCanvasCreationMenus(session: CanvasSession, getCanvasCen
                     { type: CanvasNodeType.Image, title: "图片", icon: <ImageIcon /> },
                     { type: CanvasNodeType.Video, title: "视频", icon: <Video /> },
                     { type: CanvasNodeType.Audio, title: "音频", icon: <Music2 /> },
+                    { type: CanvasNodeType.Character, title: "角色", icon: <UserRound /> },
+                    { type: CanvasNodeType.Scene, title: "场景", icon: <Mountain /> },
                     { type: CanvasNodeType.Group, title: "组", icon: <Group /> },
                 ];
                 else if (target.location === "canvas.create") choices = listNodeDefinitions().filter((definition) => (getNodePluginId(definition.type) !== "builtin") === Boolean(target.extensions));
