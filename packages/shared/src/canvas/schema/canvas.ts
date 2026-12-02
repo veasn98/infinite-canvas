@@ -90,6 +90,7 @@ export const nodeMetadataSchema = z.object({
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
     groupId: z.string().optional(),
+    groupCollapsed: z.boolean().optional(),
     interactive: z.boolean().optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;

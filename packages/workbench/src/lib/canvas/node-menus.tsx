@@ -1,11 +1,12 @@
-import { Group, Plus, Trash2, Ungroup } from "lucide-react";
+import { FolderPlus, Group, Plus, Trash2, Ungroup } from "lucide-react";
 import type { PluginMenuItem } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasGroupNodes, canvasUngroupNodes, menus, nodeDuplicate } from "@infinite-canvas/plugin-sdk/builtin";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { readNodeResource } from "./node-registry";
 import type { CanvasSession } from "./canvas-session";
 
-export function registerCanvasNodeMenus(session: CanvasSession) {
+export function registerCanvasNodeMenus(session: CanvasSession, openAssetFolderPicker: (nodeId: string) => void) {
     return builtinPlugin.extensions.contribute(menus, {
         id: "builtin:canvas-node-actions",
         value: {
@@ -37,6 +38,12 @@ export function registerCanvasNodeMenus(session: CanvasSession) {
                     });
                 }
                 if (target.location === "canvas.selectionToolbar") return [...actions, ...items];
+                const node = canvas.getNodes().find((item) => item.id === target.nodeId);
+                const image = node && readNodeResource(node, "render", canvas.scope);
+                if (image?.kind === "image" && (image.storageKey || image.url)) actions.push({
+                    id: "builtin:add-to-assets", type: "action", icon: <FolderPlus />, title: "添加到资产",
+                    run: () => openAssetFolderPicker(target.nodeId),
+                });
                 return [...actions, {
                     id: "builtin:duplicate", type: "action", icon: <Plus />, title: "复制",
                     disabled: !ctx.commands.canExecute(nodeDuplicate, { nodeId: target.nodeId }, options),

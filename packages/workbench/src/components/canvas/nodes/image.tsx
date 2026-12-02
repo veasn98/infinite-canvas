@@ -27,8 +27,8 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const resource = readNodeResource(node, "render", ctx.scope);
     const hasImage = resource?.kind === "image";
     const info = showImageInfo && hasImage ? <ImageInfoBar node={node} /> : null;
-    const [failedPreview, setFailedPreview] = useState<string>();
-    useEffect(() => { if (hasImage) void loadImagePreview(resource.storageKey); }, [hasImage, resource?.storageKey]);
+    const [failedSources, setFailedSources] = useState<ReadonlySet<string>>(() => new Set());
+    useEffect(() => { if (hasImage) void loadImagePreview(resource.storageKey).catch((error) => console.error("[canvas] image preview", error)); }, [hasImage, resource?.storageKey]);
     const run = async (action: () => Promise<unknown>) => {
         try { await action(); } catch (error) {
             if (!ctx.scope.signal.aborted && !(error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code))) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
@@ -61,10 +61,11 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
     const isBatchRoot = batchCount > 1;
     const primaryImageId = node.metadata?.primaryImageId || images[0]?.id;
     const primaryImage = images.find((image) => image.id === primaryImageId);
-    const primarySource = hasImage ? previewUrlFor(resource.storageKey) : undefined;
+    const primaryPreview = hasImage ? previewUrlFor(resource.storageKey) : undefined;
+    const primarySource = hasImage ? [primaryPreview, resource.url].find((url) => url && !failedSources.has(url)) : undefined;
 
     let content;
-    if (!isBatchRoot && node.metadata?.status === "loading") content = (
+    if (!isBatchRoot && node.metadata?.status === "loading" && primaryImage?.status !== "success") content = (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3" style={{ color: theme.node.activeStroke }}>
             <div className="size-10 animate-spin rounded-full border-2" style={{ borderColor: theme.node.stroke, borderTopColor: theme.node.activeStroke }} />
             <span className="text-[10px] tracking-[0.2em]">生成中</span>
@@ -91,13 +92,13 @@ export function ImageContent({ ctx }: CanvasNodeContentProps) {
                       .map((image, index) => <ExpandedImageCard key={image.id} node={node} image={image} index={index} scope={ctx.scope} onView={() => onViewBatchImage(image.id)} onSetPrimary={() => onSetBatchPrimary(image.id)} onDuplicate={() => onDuplicateBatchImage(image.id)} onDownload={() => onDownloadBatchImage(image.id)} onRetry={() => onRetryBatchImage(image.id)} onDelete={() => onDeleteBatchImage(image.id)} />)
                 : null}
             <div className="h-full w-full overflow-hidden rounded-3xl">
-                {primarySource && primarySource !== failedPreview ? (
+                {primarySource ? (
                     <img
                         src={primarySource}
                         alt={node.title}
                         draggable={false}
                         onDragStart={(event) => event.preventDefault()}
-                        onError={() => setFailedPreview(primarySource)}
+                        onError={() => setFailedSources((failed) => new Set(failed).add(primarySource))}
                         className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`}
                     />
                 ) : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : (
@@ -140,8 +141,8 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
     const resource = readNodeResource(node, "render", scope, image.id);
     const hasImage = resource?.kind === "image";
-    const [failedPreview, setFailedPreview] = useState<string>();
-    useEffect(() => { if (hasImage) void loadImagePreview(resource.storageKey); }, [hasImage, resource?.storageKey]);
+    const [failedSources, setFailedSources] = useState<ReadonlySet<string>>(() => new Set());
+    useEffect(() => { if (hasImage) void loadImagePreview(resource.storageKey).catch((error) => console.error("[canvas] image preview", error)); }, [hasImage, resource?.storageKey]);
     useSyncExternalStore(subscribeImagePreviews, getImagePreviewRevision);
     const count = node.metadata?.images?.length || 0;
     const columns = Math.min(count, 4);
@@ -152,7 +153,8 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
     const row = Math.floor(slot / columns);
     const x = column * (node.width + 18);
     const y = (row - rows + 1) * (node.height + 18);
-    const source = hasImage ? previewUrlFor(resource.storageKey) : undefined;
+    const preview = hasImage ? previewUrlFor(resource.storageKey) : undefined;
+    const source = hasImage ? [preview, resource.url].find((url) => url && !failedSources.has(url)) : undefined;
 
     return (
         <div
@@ -177,7 +179,7 @@ function ExpandedImageCard({ node, image, index, scope, onView, onSetPrimary, on
                 onView();
             }}
         >
-            {source && source !== failedPreview ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedPreview(source)} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
+            {source ? <img src={source} alt={node.title} draggable={false} onError={() => setFailedSources((failed) => new Set(failed).add(source))} className="pointer-events-none h-full w-full select-none object-contain" /> : hasImage ? <div className="grid size-full place-items-center" title="双击查看图片"><ImageIcon className="size-6 opacity-40" /></div> : <ImageSlotStatus image={image} />}
             {hasImage ? (
                 <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover/node:pointer-events-auto group-hover/node:opacity-100">
                     <button type="button" className="flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium shadow-[0_6px_18px_rgba(15,23,42,.16)] backdrop-blur-md transition hover:scale-[1.02]" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.toolbar.activeText }} title="下载" onClick={(event) => (event.stopPropagation(), onDownload())}>

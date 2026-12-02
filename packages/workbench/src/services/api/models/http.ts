@@ -11,7 +11,7 @@ import { observeModels } from "./observe";
 
 async function taskRequest(url: string, init: RequestInit) {
     try {
-        const response = await fetch(url, init);
+        const response = await fetch(url, { ...init, cache: "no-store" });
         if (response.ok) return response;
         const { error } = await response.json();
         throw Object.hasOwn(modelErrorMessages, error.code) ? new ModelExecutionError(error.code, error.message) : new ModelExecutionError("MODEL_UNAVAILABLE");
@@ -73,7 +73,16 @@ async function waitForChange(task: ModelTask, signal?: AbortSignal) {
     };
     signal?.addEventListener("abort", abort, { once: true });
     void pollChanges();
-    try { return await promise; } finally { signal?.removeEventListener("abort", abort); }
+    try {
+        return await promise;
+    } catch (error) {
+        signal?.throwIfAborted();
+        if (!(error instanceof ModelExecutionError)) throw error;
+        // 共享轮询里其他任务读取失败时，继续观察自己的任务。
+        return await readTaskResponse(`/api/models/task/${encodeURIComponent(task.taskId)}?after=${encodeURIComponent(task.revision)}`, { signal });
+    } finally {
+        signal?.removeEventListener("abort", abort);
+    }
 }
 
 const tasks: NonNullable<ModelAdapter["tasks"]> = {

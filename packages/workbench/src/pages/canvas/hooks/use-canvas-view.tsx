@@ -15,5 +15,5 @@ export function useCanvasView(session: CanvasSession, containerRef: RefObject<HT
         useCallback((listener: () => void) => active ? active.subscribe(listener) : () => {}, [active]),
         useCallback(() => active ? active.getSnapshot() : null, [active]),
     );
-    return { view: active, hoverNodeId: active ? hoverNodeId : null, canvasTool: snapshot?.tool ?? "pan", isMiniMapOpen: snapshot?.miniMapOpen ?? false };
+    return { view: active, hoverNodeId: active ? hoverNodeId : null, canvasTool: snapshot?.tool ?? "select", isMiniMapOpen: snapshot?.miniMapOpen ?? false };
 }

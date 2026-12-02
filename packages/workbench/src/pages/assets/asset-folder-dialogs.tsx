@@ -44,7 +44,7 @@ export type AssetMoveTarget = { kind: "asset"; asset: Asset } | { kind: "folder"
 export function AssetFolderMoveDialog({ open, folders, target, onClose, onMove }: {
     open: boolean;
     folders: AssetFolder[];
-    target: AssetMoveTarget | null;
+    target: AssetMoveTarget | { kind: "add"; title: string; folderId: string } | null;
     onClose: () => void;
     onMove: (parentId: string | null) => void;
 }) {
@@ -55,6 +55,7 @@ export function AssetFolderMoveDialog({ open, folders, target, onClose, onMove }
         if (!open || !target) return;
         setBrowsing(null);
         setSelected(target.kind === "folder" ? target.folder.parentId
+            : target.kind === "add" ? target.folderId
             : target.kind === "asset" ? assetFolderId(target.asset, folders)
                 : target.assets[0] ? assetFolderId(target.assets[0], folders) : defaultAssetFolderId);
     }, [open, target]);
@@ -76,14 +77,14 @@ export function AssetFolderMoveDialog({ open, folders, target, onClose, onMove }
         if (!parentId) { if (movingFolder) setSelected(null); }
         else setSelected(parentId);
     };
-    return <AssetDialog open={open} title={movingFolder ? "移动文件夹" : "移动到文件夹"} width={820} descriptionId={id} onDismiss={onClose}
+    return <AssetDialog open={open} title={target.kind === "add" ? "添加到资产" : movingFolder ? "移动文件夹" : "移动到文件夹"} width={820} descriptionId={id} onDismiss={onClose}
         leadingAction={<>
             <Button type="button" variant="outline" size="sm" disabled={!selected} onClick={enterSelected}>进入</Button>
             <Button type="button" variant="outline" size="sm" disabled={!browsing} onClick={goUp}>上一级</Button>
         </>}
-        action={<Button type="button" disabled={!movingFolder && selected === null} onClick={() => onMove(selected)}>移 动</Button>}>
+        action={<Button type="button" disabled={!movingFolder && selected === null} onClick={() => onMove(selected)}>{target.kind === "add" ? "添加" : "移 动"}</Button>}>
         <p id={id} className="mb-3 text-sm text-(--asset-secondary)">
-            {movingFolder ? `把「${movingFolder.name}」移动到：` : target.kind === "asset" ? `把「${target.asset.title}」移动到：` : target.kind === "assets" ? `把选中的 ${target.assets.length} 个资产移动到：` : ""}
+            {target.kind === "add" ? `选择「${target.title}」的保存文件夹：` : movingFolder ? `把「${movingFolder.name}」移动到：` : target.kind === "asset" ? `把「${target.asset.title}」移动到：` : target.kind === "assets" ? `把选中的 ${target.assets.length} 个资产移动到：` : ""}
         </p>
         <div className="mb-2 flex flex-wrap items-center gap-1 text-xs text-(--asset-secondary)">
             <button type="button" className="cursor-pointer hover:text-(--asset-accent)" onClick={() => { setBrowsing(null); if (movingFolder) setSelected(null); }}>{movingFolder ? "根目录" : "全部资产"}</button>
@@ -102,7 +103,7 @@ export function AssetFolderMoveDialog({ open, folders, target, onClose, onMove }
                 <Folder aria-hidden className="size-6 shrink-0 text-(--asset-secondary)" />
                 <span className="w-full truncate text-xs">{folder.name}</span>
             </button>)}
-            {!visible.length && !(movingFolder && browsing === null) ? <p className="asset-folder-browser-empty">没有子文件夹，将移动到当前位置</p> : null}
+            {!visible.length && !(movingFolder && browsing === null) ? <p className="asset-folder-browser-empty">没有子文件夹，可选择当前位置</p> : null}
         </div>
     </AssetDialog>;
 }

@@ -59,7 +59,7 @@ export function createHttpStorage(): StorageAdapter {
         const callbacks = new Set<(key: string | null) => void>();
         listeners.set(name, callbacks);
         async function read(key: string) {
-            const record = await (await request(`${endpoint}/${encodeURIComponent(key)}`)).json() as StorageRecord | null;
+            const record = await (await request(`${endpoint}/${encodeURIComponent(key)}`, name === "projects" ? { cache: "no-cache" } : undefined)).json() as StorageRecord | null;
             return record;
         }
         async function list() {

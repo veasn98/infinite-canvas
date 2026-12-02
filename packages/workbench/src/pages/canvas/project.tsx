@@ -57,6 +57,10 @@ import { addsToCanvasSelection, isCanvasShortcutExcluded, matchesCanvasShortcut 
 import { registerCanvasMediaImport } from "@workbench/lib/canvas/media-import";
 import { registerCanvasAssetInsert } from "@workbench/lib/canvas/asset-insert";
 import { registerCanvasNodeActions } from "@workbench/lib/canvas/node-actions";
+import { AssetFolderMoveDialog } from "@workbench/pages/assets/asset-folder-dialogs";
+import { useAssetStore } from "@workbench/stores/use-asset-store";
+import { defaultAssetFolderId, storyAssetFolderIds } from "@infinite-canvas/shared/sync-records";
+import { folderPath } from "@workbench/lib/asset-folders";
 import { registerCanvasNodeMenus } from "@workbench/lib/canvas/node-menus";
 import { registerCanvasNodeCreation } from "@workbench/lib/canvas/node-creation";
 import { registerCanvasCreationMenus } from "@workbench/lib/canvas/node-creation-menus";
@@ -251,7 +255,16 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         setDialogNodeId(null);
         setContextMenu(null);
     }), [session]);
-    useLayoutEffect(() => registerCanvasNodeMenus(session), [session]);
+    const assetFolders = useAssetStore((state) => state.folders);
+    const [assetFolderTarget, setAssetFolderTarget] = useState<{ kind: "add"; nodeId: string; title: string; folderId: string } | null>(null);
+    useLayoutEffect(() => registerCanvasNodeMenus(session, (nodeId) => {
+        const node = session.getSnapshot().nodes.find((item) => item.id === nodeId);
+        if (!node) return;
+        setAssetFolderTarget({
+            kind: "add", nodeId, title: node.title || "画布图片",
+            folderId: isStoryReferenceNode(node.type) ? storyAssetFolderIds[node.type] : defaultAssetFolderId,
+        });
+    }), [session]);
     useLayoutEffect(() => registerCanvasNodeCreation(session), [session]);
     useLayoutEffect(() => registerCanvasClipboard(session, (available) => { hasCanvasClipboard.current = available; }), [session]);
     useLayoutEffect(() => session.on("document.committed", () => {
@@ -490,9 +503,25 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         // `nodes` keeps the container rect re-read on node changes, matching the previous behaviour when the container resizes without a size update.
     }, [nodes, size.height, size.width, viewport.k, viewport.x, viewport.y]);
 
+    const { displayNodes, hiddenGroups } = useMemo(() => {
+        const collapsed = new Map(nodes.filter((node) => node.type === CanvasNodeType.Group && node.metadata?.groupCollapsed)
+            .map((node) => [node.id, { ...node, width: 240, height: 56 }]));
+        const hiddenGroups = new Map<string, CanvasNodeData>();
+        const displayNodes = nodes.flatMap((node) => {
+            const group = node.metadata?.groupId && collapsed.get(node.metadata.groupId);
+            if (group) {
+                hiddenGroups.set(node.id, group);
+                return [];
+            }
+            return [collapsed.get(node.id) ?? node];
+        });
+        return { displayNodes, hiddenGroups };
+    }, [nodes]);
+    const displayNodeById = useMemo(() => new Map(displayNodes.map((node) => [node.id, node])), [displayNodes]);
+
     const visibleNodes = useMemo(
-        () => nodes.filter((node) => node.position.x + node.width > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && node.position.y < viewBounds.bottom),
-        [nodes, viewBounds],
+        () => displayNodes.filter((node) => node.position.x + node.width > viewBounds.left && node.position.x < viewBounds.right && node.position.y + node.height > viewBounds.top && node.position.y < viewBounds.bottom),
+        [displayNodes, viewBounds],
     );
 
     const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
@@ -501,9 +530,9 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     const visibleConnections = useMemo(
         () =>
             connections.flatMap((connection) => {
-                const from = nodeById.get(connection.fromNodeId);
-                const to = nodeById.get(connection.toNodeId);
-                if (!from || !to) return [];
+                const from = displayNodeById.get(connection.fromNodeId) ?? hiddenGroups.get(connection.fromNodeId);
+                const to = displayNodeById.get(connection.toNodeId) ?? hiddenGroups.get(connection.toNodeId);
+                if (!from || !to || from.id === to.id) return [];
                 const startX = from.position.x + from.width;
                 const startY = from.position.y + from.height / 2;
                 const endX = to.position.x;
@@ -513,17 +542,17 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     Math.max(startX + curvature, endX) > viewBounds.left && Math.min(startX, endX - curvature) < viewBounds.right && Math.max(startY, endY) > viewBounds.top && Math.min(startY, endY) < viewBounds.bottom;
                 return inView ? [{ connection, from, to }] : [];
             }),
-        [connections, nodeById, viewBounds],
+        [connections, displayNodeById, hiddenGroups, viewBounds],
     );
     // The toolbar follows a single selected node selected by click, creation, marquee, or keyboard.
     // It stays hidden for multi-selection and while isNodeDragging is true.
     const singleSelectedNodeId = selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null;
-    const toolbarNode = (toolbarNodeId ? nodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? nodeById.get(singleSelectedNodeId) || null : null);
-    const panelNode = dialogNodeId ? nodeById.get(dialogNodeId) : undefined;
+    const toolbarNode = (toolbarNodeId ? displayNodeById.get(toolbarNodeId) || null : null) || (singleSelectedNodeId ? displayNodeById.get(singleSelectedNodeId) || null : null);
+    const panelNode = dialogNodeId ? displayNodeById.get(dialogNodeId) : undefined;
     const fullscreenNode = panelNode && getNodeDefinition(panelNode.type)?.panelPresentation === "fullscreen" ? panelNode : null;
     const infoNode = nodeInfo ? nodeById.get(nodeInfo.nodeId) || null : null;
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
-    const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
+    const selectedNodes = useMemo(() => displayNodes.filter((node) => selectedNodeIds.has(node.id)), [displayNodes, selectedNodeIds]);
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const relatedHighlight = useMemo(() => {
         const nodeIds = new Set<string>();
@@ -896,20 +925,17 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             const rectH = Math.abs(world.y - currentSelection.startWorldY);
             const nextSelected = new Set<string>(currentSelection.additive ? currentSelection.initialSelectedNodeIds : []);
 
-            nodesRef.current
-                .forEach((node) => {
-                    const intersects = rectX < node.position.x + node.width && rectX + rectW > node.position.x && rectY < node.position.y + node.height && rectY + rectH > node.position.y;
+            displayNodes.forEach((node) => {
+                const intersects = rectX < node.position.x + node.width && rectX + rectW > node.position.x && rectY < node.position.y + node.height && rectY + rectH > node.position.y;
+                if (intersects) nextSelected.add(node.id);
+            });
 
-                    if (intersects) nextSelected.add(node.id);
-                });
-
-            const additive = addsToCanvasSelection(event, true);
             const nextSelectionBox = { ...currentSelection, currentWorldX: world.x, currentWorldY: world.y };
             selectionBoxRef.current = nextSelectionBox;
             setSelectionBox(nextSelectionBox);
             setSelectedNodeIds(nextSelected);
         },
-        [screenToCanvas],
+        [displayNodes, screenToCanvas],
     );
 
     const handleGlobalMouseUp = useCallback(
@@ -982,7 +1008,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
             if (matchesCanvasShortcut(event, "selectAll")) {
                 event.preventDefault();
-                setSelectedNodeIds(new Set(nodesRef.current.map((node) => node.id)));
+                setSelectedNodeIds(new Set(displayNodes.map((node) => node.id)));
                 setSelectedConnectionId(null);
                 setContextMenu(null);
                 setSelectionBox(null);
@@ -1051,7 +1077,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [commandOptions, copySelectedNodes, nodeInfo, pasteClipboard, redoCanvas, returnHome, session, setConnecting, undoCanvas]);
+    }, [commandOptions, copySelectedNodes, displayNodes, nodeInfo, pasteClipboard, redoCanvas, returnHome, session, setConnecting, undoCanvas]);
 
     const handleConnectStart = useCallback(
         (event: ReactMouseEvent, nodeId: string, handleType: "source" | "target") => {
@@ -1197,7 +1223,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                                 }}
                             />
                         ))}
-                        {connectingParams ? <ActiveConnectionPath node={nodeById.get(connectingParams.nodeId)} handle={connectingParams} mouseWorld={mouseWorld} target={connectionTargetNodeId ? nodeById.get(connectionTargetNodeId) : undefined} /> : null}
+                        {connectingParams ? <ActiveConnectionPath node={displayNodeById.get(connectingParams.nodeId)} handle={connectingParams} mouseWorld={mouseWorld} target={connectionTargetNodeId ? displayNodeById.get(connectionTargetNodeId) : undefined} /> : null}
                     </svg>
 
                     {visibleNodes.map((node) => (
@@ -1276,7 +1302,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 <PluginPanels />
                 {view ? <CanvasToolbar session={session} view={view} /> : null}
 
-                {isMiniMapOpen ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
+                {isMiniMapOpen ? <Minimap nodes={displayNodes} viewport={viewport} viewportSize={size} onViewportChange={setViewport} /> : null}
 
                 {backgroundMenu ? (
                     <div
@@ -1332,6 +1358,20 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         onClose={() => setContextMenu(null)}
                     />
                 ) : null}
+
+                <AssetFolderMoveDialog
+                    open={assetFolderTarget !== null}
+                    folders={assetFolders}
+                    target={assetFolderTarget}
+                    onClose={() => setAssetFolderTarget(null)}
+                    onMove={(folderId) => {
+                        if (!assetFolderTarget || !folderId || !folderPath(useAssetStore.getState().folders, folderId).length) return;
+                        setAssetFolderTarget(null);
+                        void hostActions.nodeSaveAsset({ nodeId: assetFolderTarget.nodeId, folderId }, session.signal).catch((error) => {
+                            if (!session.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+                        });
+                    }}
+                />
 
                 {nodeInfo ? <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={nodeInfo.close} /> : null}
 

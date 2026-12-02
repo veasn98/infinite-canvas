@@ -27,7 +27,7 @@ import { requestAudioGeneration } from "@workbench/services/api/audio";
 import { createVideoGenerationTask, isVideoTaskFailed, resolveGeneratedVideo, videoChannelFingerprint, waitForVideoGenerationTask } from "@workbench/services/api/video";
 import type { UploadedFile } from "@workbench/services/file-storage";
 import { useConfigStore, useEffectiveConfig, type AiConfig } from "@workbench/stores/use-config-store";
-import { useAssetStore } from "@workbench/stores/use-asset-store";
+import { flushAssetWrites, useAssetStore } from "@workbench/stores/use-asset-store";
 import { getDataUrlByteSize } from "@workbench/lib/image-utils";
 import { fitNodeSize } from "@workbench/lib/canvas/canvas-node-size";
 import { audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@workbench/lib/canvas/canvas-node-factory";
@@ -489,6 +489,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                                                 mimeType: item.mimeType,
                                                 images,
                                                 primaryImageId: imageId,
+                                                ...(count === 1 && { status: NODE_STATUS_SUCCESS, errorDetails: undefined }),
                                             },
                                         };
                                     });
@@ -839,7 +840,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     );
 
     const saveNodeAsset = useCallback(
-        async (node: CanvasNodeData, context: CommandContext) => {
+        async (node: CanvasNodeData, context: CommandContext, folderId?: string) => {
             const resource = readNodeResource(node, "execute", context.scope);
             if (resource?.kind === "text") {
                 const content = resource.text;
@@ -869,7 +870,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             addAsset({
                 kind: "image",
                 title: isStoryReferenceNode(node.type) ? node.title : node.metadata?.prompt?.slice(0, 24) || "画布图片",
-                ...(isStoryReferenceNode(node.type) && { folderId: storyAssetFolderIds[node.type] }),
+                folderId: folderId ?? (isStoryReferenceNode(node.type) ? storyAssetFolderIds[node.type] : undefined),
                 coverUrl: "",
                 source: "Canvas",
                 data: {
@@ -882,6 +883,8 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
                 },
                 metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
             });
+            await flushAssetWrites();
+            context.signal.throwIfAborted();
             toast.success("已加入我的资产", workbenchMessageOptions.success);
         },
         [addAsset],
@@ -929,7 +932,7 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         disposers.push(bindHostActions(session, {
             ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
-            nodeSaveAsset: ({ nodeId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context),
+            nodeSaveAsset: ({ nodeId, folderId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context, folderId),
             nodeSelectReferences: ({ nodeId }, context) => {
                 getNode(nodeId, context);
                 context.canvas!.setSelection({ nodeIds: [nodeId], connectionId: null });
