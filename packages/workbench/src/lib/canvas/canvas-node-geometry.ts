@@ -16,6 +16,8 @@ export function normalizeConnection(firstNodeId: string, secondNodeId: string, n
     return to.type === CanvasNodeType.Group ? null : { fromNodeId: from.id, toNodeId: to.id };
 }
 
+export const collapsedGroupSize = { width: 240, height: 146 };
+
 export type FocusFrame = {
     // Screen-space room taken above/below the node by open overlays (hover toolbar, prompt panel), gaps included.
     above?: number;

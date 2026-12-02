@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Hand, Pencil, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, Grid2X2, Hand, Pencil, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasUngroupNodes, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, isImageCanvasNode } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -12,6 +12,18 @@ export function registerBuiltinNodeTools() {
         ["rename", (ctx) => ctx.node.type === CanvasNodeType.Group ? {
             title: "重命名", label: "重命名", icon: <Pencil className="size-4" />, run: () => hostActions.nodeRename({ nodeId: ctx.node.id }),
         } : null],
+        ["group-layout", (ctx) => {
+            if (ctx.node.type !== CanvasNodeType.Group) return null;
+            const arranged = ctx.node.metadata?.groupLayout === "grid";
+            const title = arranged ? "当前：排列。点击切换到自由布局" : "当前：自由。点击切换到随组宽度自动换行的排列布局";
+            return {
+                title, label: "自由 / 排列", icon: <Grid2X2 className="size-4" />, active: arranged,
+                run: runNodeCommand(ctx, canvasApply, {
+                    ops: [{ type: "update_node", id: ctx.node.id, metadata: { groupLayout: arranged ? "free" : "grid" } }],
+                    selection: { nodeIds: [ctx.node.id], connectionId: null },
+                }),
+            };
+        }],
         ["toggle-group", (ctx) => {
             if (ctx.node.type !== CanvasNodeType.Group) return null;
             const collapsed = Boolean(ctx.node.metadata?.groupCollapsed);
@@ -24,6 +36,10 @@ export function registerBuiltinNodeTools() {
                 }),
             };
         }],
+        ["download-group", (ctx) => ctx.node.type === CanvasNodeType.Group && ctx.getNodes().some((node) => node.metadata?.groupId === ctx.node.id) ? {
+            title: "下载组内节点", label: "下载组", icon: <Download className="size-4" />,
+            run: () => hostActions.canvasExportNodes({ nodeIds: [ctx.node.id] }, ctx.scope.signal),
+        } : null],
         ["ungroup", (ctx) => ctx.node.type === CanvasNodeType.Group && getNodeDefinition(ctx.node.type) ? { title: "取消节点分组", label: "解散组", icon: <Ungroup className="size-4" />, run: runNodeCommand(ctx, canvasUngroupNodes, { nodeIds: [ctx.node.id] }) } : null],
         ["delete", (ctx) => ({ title: "移除节点", label: "删除", icon: <Trash2 className="size-4" />, danger: true, run: runNodeCommand(ctx, canvasDeleteNodes, { nodeIds: [ctx.node.id] }) })],
         ["retry", (ctx) => ctx.node.metadata?.status === "error" && getNodeDefinition(ctx.node.type) ? { title: "重新生成", label: "重试", icon: <RefreshCw className="size-4" />, run: runNodeCommand(ctx, nodeRetry, { nodeId: ctx.node.id }) } : null],

@@ -1,3 +1,4 @@
+import { CanvasNodeType } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { exportCanvasNodes, exportCanvasProjects } from "./canvas-export";
@@ -19,8 +20,12 @@ export function registerCanvasProjectExport(session: CanvasSession) {
             context.signal.throwIfAborted();
             const canvas = context.canvas!;
             const ids = new Set(nodeIds);
-            const nodes = canvas.getSnapshot().nodes.filter((node) => ids.has(node.id));
-            if (!ids.size || nodes.length !== ids.size) throw new PluginError("PLUGIN_NOT_FOUND");
+            const allNodes = canvas.getSnapshot().nodes;
+            const selected = allNodes.filter((node) => ids.has(node.id));
+            if (!ids.size || selected.length !== ids.size) throw new PluginError("PLUGIN_NOT_FOUND");
+            const groups = new Set(selected.filter((node) => node.type === CanvasNodeType.Group).map((node) => node.id));
+            const nodes = allNodes.filter((node) => node.type !== CanvasNodeType.Group && (ids.has(node.id) || groups.has(node.metadata?.groupId ?? "")));
+            if (!nodes.length) throw new PluginError("PLUGIN_NOT_FOUND");
             const targets = nodes.map((node) => {
                 const resource = readNodeResource(node, "export", context.scope);
                 if (resource && (resource.kind === "text" ? resource.text === undefined : !(resource.storageKey || resource.url))) throw new PluginError("PLUGIN_NOT_FOUND");

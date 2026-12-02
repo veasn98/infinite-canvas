@@ -1,5 +1,5 @@
 import type { ArchiveResource } from "../../work-archive.js";
-import { CanvasNodeType, type CanvasDocument, type CanvasNodeData, type PluginProjectDomainRecord, type PluginStandaloneWork } from "../schema/canvas.js";
+import { CanvasNodeType, type CanvasDocument, type CanvasGraph, type CanvasNodeData, type PluginProjectDomainRecord, type PluginStandaloneWork } from "../schema/canvas.js";
 
 type MapResource = (resource: ArchiveResource) => string;
 type NodeMedia = Extract<ArchiveResource, { collection: "images" | "media" }>;
@@ -24,7 +24,7 @@ function withoutTemporaryUrl(url: string, hasFile: boolean, requireFiles: boolea
 export function visitNodeMedia(node: CanvasNodeData, visit: (resource: NodeMedia, field: { storageKey?: string }) => void) {
     const meta = node.metadata;
     if (!meta) return;
-    const kind = builtinTypes.has(node.type) ? node.type : meta.mediaKind;
+    const kind = node.type === CanvasNodeType.Character || node.type === CanvasNodeType.Scene || !builtinTypes.has(node.type) ? meta.mediaKind : node.type;
     if (meta.storageKey && (kind === "image" || kind === "video" || kind === "audio")) {
         visit({ collection: kind === "image" ? "images" : "media", key: meta.storageKey }, meta);
     }
@@ -39,12 +39,12 @@ export function canvasNodeMedia(nodes: readonly CanvasNodeData[]): NodeMedia[] {
     return resources;
 }
 
-export function mapCanvasResources<T extends CanvasDocument>(doc: T, map: MapResource, requireFiles = true): T {
+export function mapCanvasResources<T extends CanvasGraph & Pick<Partial<CanvasDocument>, "pluginDomains">>(doc: T, map: MapResource, requireFiles = true): T {
     const result = structuredClone(doc);
     for (const node of result.nodes) {
         const meta = node.metadata;
         if (!meta) continue;
-        const kind = builtinTypes.has(node.type) ? node.type : meta.mediaKind;
+        const kind = node.type === CanvasNodeType.Character || node.type === CanvasNodeType.Scene || !builtinTypes.has(node.type) ? meta.mediaKind : node.type;
         if (kind === "image" || kind === "video" || kind === "audio") {
             if (meta.content !== undefined) meta.content = withoutTemporaryUrl(meta.content, !!meta.storageKey, requireFiles);
         }

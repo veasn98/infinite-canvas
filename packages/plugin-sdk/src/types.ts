@@ -65,6 +65,7 @@ export type CanvasResourceKind = "image" | "video" | "audio" | "text";
 export type CanvasNodeResource = { kind: CanvasResourceKind; text?: string; url?: string; storageKey?: string };
 export type NodeResourceContribution = { resolve(node: ReadonlyCanvasNode, slotId?: string): CanvasNodeResource | null };
 export type CanvasAssetInput =
+    | { kind: "group"; title: string; graph: import("@infinite-canvas/shared/canvas/schema/canvas").CanvasGraph }
     | { kind: "text"; title: string; content: string; nodeType?: "character" | "scene" }
     | { kind: "image"; title: string; nodeType?: "character" | "scene"; url?: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }
     | { kind: "video"; title: string; url?: string; storageKey?: string; width: number; height: number; bytes: number; mimeType: string }

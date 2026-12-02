@@ -1,6 +1,7 @@
 import type { CanvasSnapshot, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { commands, nodeCreate, nodeOpenPanel, nodes } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { findGridGroupAt } from "@infinite-canvas/shared/canvas/ops/groups";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { nanoid } from "nanoid";
 import { executeCommand } from "@workbench/lib/plugins/commands";
@@ -22,7 +23,11 @@ export function registerCanvasNodeCreation(session: CanvasSession) {
         if (!entry) throw new PluginError("PLUGIN_NOT_FOUND");
         entry.assertActive();
         const node = createCanvasNode(input.type, input.position);
-        if (avoidOverlap) node.position = findNearbyNodePosition(node, graph.nodes);
+        if (avoidOverlap) {
+            const group = node.type !== CanvasNodeType.Group && findGridGroupAt(input.position, graph.nodes);
+            if (group) node.metadata = { ...node.metadata, groupId: group.id };
+            else node.position = findNearbyNodePosition(node, graph.nodes);
+        }
         const connection = input.connection && normalizeConnection(input.connection.nodeId, node.id, [...graph.nodes, node], input.connection.handleType);
         if (input.connection && !connection) throw new PluginError("PLUGIN_OPERATION_FAILED");
         return { entry, node, connection };

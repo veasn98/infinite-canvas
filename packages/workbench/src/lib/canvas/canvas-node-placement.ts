@@ -1,12 +1,12 @@
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 
-type NodeBounds = Pick<CanvasNodeData, "type" | "position" | "width" | "height">;
+type NodeBounds = Pick<CanvasNodeData, "type" | "position" | "width" | "height"> & { metadata?: { referenceOnly?: boolean } };
 
 export function findNearbyNodePosition(node: NodeBounds, nodes: readonly NodeBounds[]) {
     const { x, y } = node.position;
     const { width, height } = node;
     const gap = 96;
-    const obstacles = nodes.filter((item) => item.type !== CanvasNodeType.Group);
+    const obstacles = nodes.filter((item) => item.type !== CanvasNodeType.Group && !item.metadata?.referenceOnly);
     const isClear = (point: Position) => obstacles.every((item) =>
         point.x + width + gap <= item.position.x || point.x >= item.position.x + item.width + gap ||
         point.y + height + gap <= item.position.y || point.y >= item.position.y + item.height + gap);

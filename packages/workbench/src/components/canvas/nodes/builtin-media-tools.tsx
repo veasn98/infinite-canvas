@@ -1,4 +1,4 @@
-import { Download, FolderPlus, Info, Music2, RefreshCw, Trash2, Video } from "lucide-react";
+import { Download, FolderPlus, Info, Music2, Pencil, RefreshCw, Trash2, Video } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, isWebVideoTaskOwner } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -13,6 +13,9 @@ export function registerBuiltinMediaTools() {
             ["info", (ctx) => ({ title: "查看节点信息", label: "信息", icon: <Info className="size-4" />, run: () => hostActions.nodeOpenInfo({ nodeId: ctx.node.id }) })],
             ["delete", (ctx) => ({ title: "移除节点", label: "删除", icon: <Trash2 className="size-4" />, danger: true, run: runNodeCommand(ctx, canvasApply, { ops: [{ type: "delete_node", ids: [ctx.node.id] }] }) })],
         ];
+        if (kind === CanvasNodeType.Video) tools.push(["rename", (ctx) => ({
+            title: "重命名", label: "重命名", icon: <Pencil className="size-4" />, run: () => hostActions.nodeRename({ nodeId: ctx.node.id }),
+        })]);
         if (kind === CanvasNodeType.Video) tools.push(["query-task", (ctx) => {
             const task = ctx.node.metadata?.webVideoTask;
             if (!task || models.tasks || !ctx.scope.projectId || !isWebVideoTaskOwner(ctx.scope.projectId, ctx.node, task) || (!task.paused && ctx.node.metadata?.status === "loading")) return null;

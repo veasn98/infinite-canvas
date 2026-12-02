@@ -32,6 +32,7 @@ async function readTaskResponse(url: string, init: RequestInit): Promise<ModelTa
 type TaskWatcher = { taskId: string; revision: string; resolve: (task: ModelTask) => void; reject: (reason: unknown) => void };
 const watchers = new Set<TaskWatcher>();
 let polling: AbortController | undefined;
+const TASK_CHANGE_TIMEOUT_MS = 12_000;
 
 // 所有生成共用一个长轮询，批量任务不会占满页面查询、素材与 MCP 需要的连接。
 async function pollChanges() {
@@ -43,9 +44,10 @@ async function pollChanges() {
         const batch = [...watchers];
         const controller = new AbortController();
         polling = controller;
+        const timeout = AbortSignal.timeout(TASK_CHANGE_TIMEOUT_MS);
         try {
             const snapshot = await readTaskResponse("/api/models/task/changes", {
-                method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+                method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.any([controller.signal, timeout]),
                 body: JSON.stringify(batch.map(({ taskId, revision }) => ({ taskId, revision }))),
             });
             for (const item of batch) {
@@ -53,7 +55,7 @@ async function pollChanges() {
             }
         } catch (error) {
             if (!controller.signal.aborted) {
-                for (const item of batch) if (watchers.delete(item)) item.reject(error);
+                for (const item of batch) if (watchers.delete(item)) item.reject(timeout.aborted ? new ModelExecutionError("MODEL_UNAVAILABLE") : error);
             }
         } finally {
             polling = undefined;
@@ -78,8 +80,8 @@ async function waitForChange(task: ModelTask, signal?: AbortSignal) {
     } catch (error) {
         signal?.throwIfAborted();
         if (!(error instanceof ModelExecutionError)) throw error;
-        // 共享轮询里其他任务读取失败时，继续观察自己的任务。
-        return await readTaskResponse(`/api/models/task/${encodeURIComponent(task.taskId)}?after=${encodeURIComponent(task.revision)}`, { signal });
+        // 共享长轮询超时或失败时直接读最新状态，避免错过已写入的终态。
+        return await tasks.read(task.taskId, signal);
     } finally {
         signal?.removeEventListener("abort", abort);
     }

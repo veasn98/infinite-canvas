@@ -8,6 +8,7 @@ import type { TasksCapability } from "./types";
 import { commandSchema, defineCommand } from "./commands";
 import type { PluginAgentTool } from "./types";
 import { projectDomainDeclarationSchema, type PluginProjectDomainDeclaration, type PluginScopeKind } from "@infinite-canvas/shared/plugins";
+import { canvasNodeSchema, connectionSchema } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { canvasDocumentOpSchema } from "@infinite-canvas/shared/canvas/ops/apply";
 import { modelCapabilities, type CallScript } from "@infinite-canvas/shared/models";
 import type { PluginSyncTransport, ResourcesCapability } from "./types";
@@ -153,11 +154,12 @@ export const canvasInsertAsset = defineCommand({
     id: "builtin:canvas-insert-asset", scope: "project",
     input: z.object({
         asset: z.discriminatedUnion("kind", [
+            z.object({ kind: z.literal("group"), title: z.string(), graph: z.object({ nodes: z.array(canvasNodeSchema).min(1), connections: z.array(connectionSchema) }) }).strict(),
             z.object({ kind: z.literal("text"), title: z.string(), content: z.string(), nodeType: z.enum(["character", "scene"]).optional() }).strict(),
             mediaAsset.extend({ kind: z.literal("image"), nodeType: z.enum(["character", "scene"]).optional() }),
             mediaAsset.extend({ kind: z.literal("video") }),
             mediaAsset.extend({ kind: z.literal("audio") }),
-        ]).refine((asset) => asset.kind === "text" || Boolean(asset.storageKey || asset.url)),
+        ]).refine((asset) => asset.kind === "text" || asset.kind === "group" || Boolean(asset.storageKey || asset.url)),
         position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
         referenceTargetId: z.string().optional(),
     }).strict(),

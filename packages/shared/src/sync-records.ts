@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { StorageError } from "./storage-data.js";
 import { remoteVideoIdentitySchema, videoChannelFingerprintSchema } from "./model-http.js";
+import { canvasGraphSchema } from "./canvas/schema/canvas.js";
+import { canvasNodeMedia } from "./canvas/ops/archive-resources.js";
 import type { ArchiveResource } from "./work-archive.js";
 
 const text = z.string();
@@ -24,6 +26,7 @@ export const assetFolderSchema = z.object({
 export type StoredAssetFolder = z.infer<typeof assetFolderSchema>;
 export { defaultAssetFolderId };
 export const assetSchema = z.discriminatedUnion("kind", [
+    asset.extend({ kind: z.literal("group"), data: canvasGraphSchema }),
     asset.extend({ kind: z.literal("text"), data: z.object({ content: text }) }),
     asset.extend({ kind: z.literal("image"), data: media.extend({ dataUrl: text.optional() }) }),
     asset.extend({ kind: z.literal("video"), data: media.extend({ url: text.optional() }) }),
@@ -31,7 +34,7 @@ export const assetSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type StoredAsset = z.infer<typeof assetSchema>;
-export type StoredMediaAsset = Exclude<StoredAsset, { kind: "text" }>;
+export type StoredMediaAsset = Exclude<StoredAsset, { kind: "text" | "group" }>;
 const assetLibraryFoldersSchema = z.array(assetFolderSchema).optional();
 export const assetLibraryEditsSchema = z.object({
     put: z.array(assetSchema),
@@ -99,6 +102,7 @@ export function applyAssetEdits(library: unknown, edits: AssetLibraryEdits) {
 
 export function assetResources(asset: z.infer<typeof assetSchema>): Extract<ArchiveResource, { collection: "images" | "media" }>[] {
     if (asset.kind === "text") return [];
+    if (asset.kind === "group") return canvasNodeMedia(asset.data.nodes);
     if (asset.data.storageKey) return [{ collection: asset.kind === "image" ? "images" : "media", key: asset.data.storageKey }];
     const url = asset.kind === "image" ? asset.data.dataUrl : asset.data.url;
     if (!url || url.startsWith("blob:")) throw new StorageError("STORAGE_INVALID");

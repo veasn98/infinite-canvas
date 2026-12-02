@@ -119,6 +119,14 @@ export function applyOps<T extends CanvasGraph>(document: T, ops: CanvasDocument
             }
         }
     }
+    if (connections !== document.connections || nodes !== document.nodes) {
+        const referenced = new Set(connections.map((edge) => edge.fromNodeId));
+        const unused = new Set(nodes.filter((node) => node.metadata?.referenceOnly && !referenced.has(node.id)).map((node) => node.id));
+        if (unused.size) {
+            nodes = nodes.filter((node) => !unused.has(node.id));
+            connections = connections.filter((edge) => !unused.has(edge.toNodeId));
+        }
+    }
     const byId = new Map(nodes.map((node) => [node.id, node]));
     if (byId.size !== nodes.length) throw new Error("NODE_ID_EXISTS");
     for (const node of nodes) {

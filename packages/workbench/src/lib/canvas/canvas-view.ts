@@ -4,7 +4,7 @@ import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { Position } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { workspaceBinding } from "@workbench/lib/plugins/registry";
 import { bindCanvasScope, runPluginCallback } from "@workbench/lib/plugins/runtime";
-import { focusViewportForNode } from "./canvas-node-geometry";
+import { collapsedGroupSize, focusViewportForNode } from "./canvas-node-geometry";
 import type { CanvasSession } from "./canvas-session";
 
 export type CanvasViewSnapshot = Readonly<{ tool: "select" | "pan"; miniMapOpen: boolean }>;
@@ -16,7 +16,7 @@ export type CanvasViewController = {
     setTool(tool: "select" | "pan"): void;
     setMiniMap(open: boolean): void;
     getCenter(): Position;
-    focusNode(nodeId: string, callerSignal?: AbortSignal, canvas?: PluginCanvas): Promise<void>;
+    focusNode(nodeId: string, callerSignal?: AbortSignal, canvas?: PluginCanvas, centerNode?: boolean): Promise<void>;
     setZoom(scale: number, canvas: PluginCanvas): CanvasSnapshot;
     resetViewport(canvas: PluginCanvas): CanvasSnapshot;
     bind(ctx: PluginContext, contributionId: string): CanvasSideTabView;
@@ -69,7 +69,7 @@ export function createCanvasView(session: CanvasSession, container: { readonly c
         }
     }
 
-    async function focusNode(nodeId: string, callerSignal = signal, canvas?: PluginCanvas) {
+    async function focusNode(nodeId: string, callerSignal = signal, canvas?: PluginCanvas, centerNode = false) {
         callerSignal.throwIfAborted();
         if (canvas && canvas.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
         const element = getContainer();
@@ -77,7 +77,8 @@ export function createCanvasView(session: CanvasSession, container: { readonly c
         const node = graph.nodes.find((item) => item.id === nodeId);
         if (!node) throw new PluginError("PLUGIN_NOT_FOUND");
         const rect = element.getBoundingClientRect();
-        const target = focusViewportForNode(node, rect, measureFocusFrame(element, nodeId));
+        const bounds = node.type === "group" && node.metadata?.groupCollapsed ? { ...node, ...collapsedGroupSize } : node;
+        const target = focusViewportForNode(bounds, rect, centerNode ? {} : measureFocusFrame(element, nodeId));
         animation?.controller.abort(new PluginError("PLUGIN_INACTIVE"));
         const current = { nodeId, controller: new AbortController() };
         animation = current;

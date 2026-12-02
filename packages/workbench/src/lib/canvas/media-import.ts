@@ -1,3 +1,4 @@
+import { findGridGroupAt } from "@infinite-canvas/shared/canvas/ops/groups";
 import { commitHostTransaction } from "@workbench/lib/canvas/host-transaction";
 import { nanoid } from "nanoid";
 import type { CanvasSnapshot, CommandContext, PluginCommand } from "@infinite-canvas/plugin-sdk";
@@ -74,8 +75,7 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                 const current = canvas.getSnapshot();
                 const source = target(sourceNodeId, context);
                 const referenceTarget = target(referenceTargetId, context);
-                const priorInputs = new Set(current.connections.filter(edge => edge.toNodeId === referenceTargetId).map(edge => edge.fromNodeId));
-                let inputY = referenceTarget && current.nodes.reduce((y, node) => priorInputs.has(node.id) ? Math.max(y, node.position.y + node.height + 32) : y, referenceTarget.position.y);
+
                 const priorOutputs = new Set(current.connections.filter(edge => edge.fromNodeId === sourceNodeId).map(edge => edge.toNodeId));
                 let outputY = source && current.nodes.reduce((y, node) => priorOutputs.has(node.id) ? Math.max(y, node.position.y + node.height + 32) : y, source.position.y);
                 const imported: CanvasNodeData[] = results.map((result, index) => {
@@ -88,7 +88,7 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                             x: replaced.position.x + replaced.width / 2 - media.width / 2,
                             y: replaced.position.y + replaced.height / 2 - media.height / 2,
                         },
-                        metadata: { ...media.metadata, ...(media.type === CanvasNodeType.Image && isStoryReferenceNode(replaced.type) && { mediaKind: "image" as const }), ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId }) },
+                        metadata: { ...media.metadata, ...(media.type === CanvasNodeType.Image && isStoryReferenceNode(replaced.type) && { mediaKind: "image" as const }), ...(replaced.metadata?.groupId === undefined ? {} : { groupId: replaced.metadata.groupId, groupGridIndex: replaced.metadata.groupGridIndex, groupFreeRect: replaced.metadata.groupFreeRect }) },
                     };
                     if (source) {
                         const output = { ...media, id: nanoid(), position: { x: source.position.x + source.width + 32, y: outputY! } };
@@ -96,9 +96,7 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                         return output;
                     }
                     if (referenceTarget) {
-                        const reference = { ...media, id: nanoid(), position: { x: referenceTarget.position.x - media.width - 32, y: inputY! } };
-                        inputY = reference.position.y + media.height + 32;
-                        return reference;
+                        return { ...media, id: nanoid(), position: { ...referenceTarget.position }, metadata: { ...media.metadata, referenceOnly: true } };
                     }
                     return {
                         ...media,
@@ -107,6 +105,8 @@ export function registerCanvasMediaImport(session: CanvasSession, requests: Map<
                     };
                 });
                 const added = replaced ? imported.slice(1) : imported;
+                const grid = !replaced && !source && !referenceTarget && position && findGridGroupAt(position, current.nodes);
+                if (grid) for (const node of added) node.metadata = { ...node.metadata, groupId: grid.id };
                 const graph = {
                     nodes: [...current.nodes.map((node) => node.id === nodeId ? imported[0] : node), ...added],
                     connections: [

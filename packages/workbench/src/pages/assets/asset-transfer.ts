@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { StorageError } from "@infinite-canvas/shared/storage-data";
+import { mapCanvasResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
 import { archiveResourceId } from "@infinite-canvas/shared/work-archive";
 import { serializeAsset } from "@workbench/lib/asset-utils";
 import { assetFolderSchema, assetResources, assetSchema, defaultAssetFolderId, isBuiltinAssetFolderId } from "@infinite-canvas/shared/sync-records";
@@ -26,7 +27,7 @@ function collectAssetResources(assets: Asset[]) {
         if (asset.kind === "text") continue;
         for (const ref of assetResources(asset)) {
             const id = archiveResourceId(ref);
-            if (!refs.has(id)) refs.set(id, { ...ref, mimeType: asset.data.mimeType });
+            if (!refs.has(id)) refs.set(id, { ...ref, mimeType: asset.kind === "group" ? "application/octet-stream" : asset.data.mimeType });
         }
     }
     return refs;
@@ -99,7 +100,8 @@ export async function importAssetPackage(file: File, signal?: AbortSignal): Prom
     const assets = data.assets.map((asset) => {
         const [ref] = assetResources(asset);
         const result = serializeAsset(asset);
-        if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
+        if (result.kind === "group") result.data = mapCanvasResources(result.data, (resource) => keys.get(archiveResourceId(resource))!);
+        else if (ref && result.kind !== "text") result.data = { ...result.data, storageKey: keys.get(archiveResourceId(ref))! };
         const folderId = asset.folderId === undefined ? undefined
             : isBuiltinAssetFolderId(asset.folderId) ? asset.folderId
                 : folderIds.get(asset.folderId) ?? defaultAssetFolderId;

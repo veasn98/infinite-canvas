@@ -26,7 +26,7 @@ import { defaultAssetFolderId, isBuiltinAssetFolderId } from "@infinite-canvas/s
 import { AssetFolderMoveDialog, AssetFolderNameDialog, type AssetMoveTarget } from "./asset-folder-dialogs";
 import { allAssetsFolderId, assetFolderId, assetFolderTreeCounts, builtinAssetFolders, folderChildren, folderLatestUpdatedAt, folderPath } from "@workbench/lib/asset-folders";
 
-const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频" };
+const kindFilterLabels: Record<AssetKind | "all" | "folder", string> = { all: "全部类型", folder: "文件夹", text: "文本", image: "图片", video: "视频", audio: "音频", group: "画布组" };
 const sortLabels = { newest: "最新添加", oldest: "最早上传", name: "名称排序" } as const;
 const assetPageSize = 10;
 type AssetSort = keyof typeof sortLabels;
@@ -76,7 +76,7 @@ export default function AssetsPage() {
         if (previewAsset && !assets.includes(previewAsset)) setPreviewAsset(assets.find((asset) => asset.id === previewAsset.id) ?? null);
     }, [assets, previewAsset]);
 
-    const validAssets = useMemo(() => assets.filter((asset) => asset.kind === "text" || asset.kind === "image" || asset.kind === "video" || asset.kind === "audio"), [assets]);
+    const validAssets = assets;
     const folderCounts = useMemo(() => assetFolderTreeCounts(validAssets, folders), [validAssets, folders]);
     const breadcrumb = useMemo(() => currentFolder === allAssetsFolderId ? [] : folderPath(folders, currentFolder), [folders, currentFolder]);
 
@@ -207,6 +207,11 @@ export default function AssetsPage() {
     };
 
     const downloadAsset = async (asset: Asset) => {
+        if (asset.kind === "group") {
+            try { await exportAssets([asset], `${asset.title || "画布组"}.zip`, downloads.current?.signal); }
+            catch (error) { if (!downloads.current?.signal.aborted) toast.error("下载失败，请稍后重试", workbenchMessageOptions.error); }
+            return;
+        }
         if (asset.kind !== "image" && asset.kind !== "video" && asset.kind !== "audio") return;
         const pageSignal = downloads.current?.signal;
         if (!pageSignal || pageSignal.aborted || !useAssetStore.getState().assets.includes(asset)) return;
@@ -379,7 +384,7 @@ export default function AssetsPage() {
                         <Select value={kindFilter} onValueChange={(value) => { setKindFilter(value as AssetKind | "all" | "folder"); setVisibleCount(assetPageSize); }}>
                             <SelectTrigger className="asset-toolbar-select" aria-label="资产类型"><SelectValue /></SelectTrigger>
                             <SelectContent>
-                                {(["all", "folder", "text", "image", "video", "audio"] as const).map((option) => <SelectItem key={option} value={option}>{kindFilterLabels[option]}</SelectItem>)}
+                                {(["all", "folder", "text", "image", "video", "audio", "group"] as const).map((option) => <SelectItem key={option} value={option}>{kindFilterLabels[option]}</SelectItem>)}
                             </SelectContent>
                         </Select>
 
@@ -542,7 +547,7 @@ function AssetCard({ asset, selecting, selected, onSelect, onOpen, menuItems, on
                     <img src={cover} alt={asset.title} onError={() => setFailedCover(cover)} className="aspect-[4/3] w-full object-cover" />
                 ) : (
                     <div className="flex aspect-[4/3] items-center justify-center bg-stone-100 p-5 text-center text-sm leading-6 text-stone-600 dark:bg-stone-900 dark:text-stone-300">
-                        {asset.kind === "audio" ? "音频文件" : "暂无封面"}
+                        {asset.kind === "audio" ? "音频文件" : asset.kind === "group" ? `${asset.data.nodes.length - 1} 个节点` : "暂无封面"}
                     </div>
                 )}
             </button>
@@ -587,6 +592,7 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
     }, [asset]);
     const meta = !asset ? "" : asset.kind === "text"
         ? `${asset.data.content.length} 字`
+        : asset.kind === "group" ? `${asset.data.nodes.length - 1} 个节点`
         : asset.kind === "audio"
             ? `${formatBytes(asset.data.bytes)} · ${asset.data.mimeType}`
             : `${asset.data.width} × ${asset.data.height} · ${formatBytes(asset.data.bytes)} · ${asset.data.mimeType}`;
@@ -608,7 +614,7 @@ function AssetDetailDialog({ asset, onClose, onCopy, onDownload }: { asset: Asse
                         ) : asset.kind === "audio" ? (
                             <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="w-full p-3" />
                         ) : (
-                            <div className="h-full w-full overflow-y-auto whitespace-pre-wrap p-4 text-sm leading-6">{asset.data.content}</div>
+                            <div className="h-full w-full overflow-y-auto whitespace-pre-wrap p-4 text-sm leading-6">{asset.kind === "group" ? asset.title : asset.data.content}</div>
                         )}
                     </div>
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -631,7 +637,7 @@ function folderAge(assets: Asset[], folders: AssetFolder[], folder: AssetFolder)
 }
 
 function assetSearchText(asset: Asset) {
-    return [asset.title, asset.source || "", asset.note || "", asset.kind === "text" ? asset.data.content : asset.data.mimeType].join(" ").toLowerCase();
+    return [asset.title, asset.source || "", asset.note || "", asset.kind === "text" ? asset.data.content : asset.kind === "group" ? "画布组" : asset.data.mimeType].join(" ").toLowerCase();
 }
 
 function folderErrorMessage(error: unknown) {

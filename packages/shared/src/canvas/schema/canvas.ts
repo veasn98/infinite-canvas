@@ -89,8 +89,13 @@ export const nodeMetadataSchema = z.object({
     tasks: z.array(z.object({ taskId: z.string(), projectId: z.string(), nodeId: z.string(), slotId: z.string().optional(), sourceId: z.string() })).optional(),
     webVideoSubmissionId: z.string().min(1).optional(),
     webVideoTask: webVideoTaskSchema.optional(),
+    referenceOnly: z.boolean().optional(),
     groupId: z.string().optional(),
     groupCollapsed: z.boolean().optional(),
+    groupLayout: z.enum(["free", "grid"]).optional(),
+    groupGridIndex: z.number().int().nonnegative().optional(),
+    groupGridHeight: z.number().finite().positive().optional(),
+    groupFreeRect: z.object({ position: positionSchema, width: z.number().finite().positive(), height: z.number().finite().positive() }).optional(),
     interactive: z.boolean().optional(),
 }).passthrough();
 export type CanvasNodeMetadata = z.infer<typeof nodeMetadataSchema>;

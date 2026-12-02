@@ -177,12 +177,13 @@ export async function loadImagePreview(storageKey?: string) {
     if (!storageKey) return undefined;
     const cached = previewUrls.get(storageKey);
     if (cached) return cached;
-    let preview = await storage.previews.getItem<Blob>(storageKey);
+    let preview = await storage.previews.getItem<Blob>(storageKey).catch(() => null);
     if (!preview) {
         const original = await storage.images.getItem<Blob>(storageKey);
-        preview = original && await createImageThumbnail(original).catch(() => undefined) || null;
-        if (!preview) return undefined;
-        await storage.previews.setItem(storageKey, preview);
+        if (!original) return undefined;
+        const thumbnail = await createImageThumbnail(original).catch(() => undefined);
+        preview = thumbnail || original;
+        if (thumbnail) await storage.previews.setItem(storageKey, thumbnail).catch((error) => console.error("[images] thumbnail cache", error));
     }
     const url = previewUrls.get(storageKey) ?? URL.createObjectURL(preview);
     previewUrls.set(storageKey, url);

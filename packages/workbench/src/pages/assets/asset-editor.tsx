@@ -69,6 +69,8 @@ export function AssetEditor({ asset, trigger, onClosed }: { asset: Asset; trigge
                         : <div className="grid min-h-40 place-items-center text-sm text-stone-400">暂无预览</div>
                 ) : asset.kind === "video" ? (
                     <MediaPlayer key={asset.id} source={{ kind: "video", storageKey: asset.data.storageKey, url: asset.data.url }} className="max-h-full w-full" />
+                ) : asset.kind === "group" ? (
+                    <div className="p-4 text-stone-400">{asset.data.nodes.length - 1} 个节点</div>
                 ) : (
                     <MediaPlayer key={asset.id} source={{ kind: "audio", storageKey: asset.data.storageKey, url: asset.data.url }} className="w-full p-3" />
                 )}

@@ -40,6 +40,7 @@ type CanvasNodeProps = {
     onResizeStart: (nodeId: string) => void;
     onResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onResizeEnd: (nodeId: string) => void;
+    onCenter: (nodeId: string) => void;
     onTitleChange: (nodeId: string, title: string) => void;
     onSelectReference?: (nodeId: string) => void;
     onContextMenu: (event: React.MouseEvent, nodeId: string) => void;
@@ -73,6 +74,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     onResizeStart,
     onResize,
     onResizeEnd,
+    onCenter,
     onTitleChange,
     onSelectReference,
     onContextMenu,
@@ -86,6 +88,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title || "");
     const isGroup = data.type === CanvasNodeType.Group;
+    const collapsedGroup = isGroup && data.metadata?.groupCollapsed;
     // Nodes with the interaction/move toggle ignore content pointer events in move mode and allow interaction in interactive mode.
     // forceInteractive states such as editing stay interactive, as do empty nodes so their upload and generation actions remain usable.
     const supportsInteractionToggle = Boolean(definition?.interactionToggle);
@@ -249,7 +252,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 else onContextMenu(event, data.id);
             }}
         >
-            {!referenceSelectionState && (isSelected || hovered || isEditingTitle) && (
+            {!referenceSelectionState && (!collapsedGroup || isEditingTitle) && (isSelected || hovered || isEditingTitle) && (
                 <div className="absolute left-3 top-[-28px] z-[65] max-w-[calc(100%-24px)]" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     {isEditingTitle ? (
                         <input
@@ -290,7 +293,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 style={{
                     background,
                     borderColor: isGroup ? (isGroupDropTarget || isActive ? selectionColor : theme.node.stroke) : isActive ? selectionColor : isRelated ? theme.node.muted : appearance.border === "none" ? "transparent" : theme.node.stroke,
-                    borderStyle: isGroup ? "dashed" : "solid",
+                    borderStyle: isGroup && !collapsedGroup ? "dashed" : "solid",
                     boxShadow: isGroupDropTarget ? `0 0 0 2px color-mix(in srgb, ${selectionColor} 40%, transparent), inset 0 0 0 999px color-mix(in srgb, ${selectionColor} 6%, transparent)` : isActive ? `0 0 0 1px color-mix(in srgb, ${selectionColor} 33%, transparent)` : isRelated ? `0 0 0 1px color-mix(in srgb, ${theme.node.muted} 33%, transparent), 0 18px 48px rgba(0,0,0,.14)` : undefined,
                 }}
                 onMouseDown={(event) => {
@@ -300,7 +303,12 @@ export const CanvasNode = React.memo(function CanvasNode({
                         onSelectReference?.(data.id);
                     }
                 }}
-                onDoubleClickCapture={(event) => { if (referenceSelectionState) event.stopPropagation(); }}
+                onDoubleClickCapture={(event) => {
+                    if (referenceSelectionState) { event.stopPropagation(); return; }
+                    const target = event.target;
+                    if (event.button !== 0 || !(target instanceof Element) || target.closest("button,input,textarea,select,a,[contenteditable=true],[data-canvas-no-zoom]")) return;
+                    if (isGroup) onCenter(data.id);
+                }}
                 onDoubleClick={(event) => {
                     if (referenceSelectionState) {
                         event.stopPropagation();
@@ -346,10 +354,12 @@ export const CanvasNode = React.memo(function CanvasNode({
                     </div>
                 ) : null}
 
-                {!referenceSelectionState && !(isGroup && data.metadata?.groupCollapsed) ? <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState && !(isGroup && data.metadata?.groupCollapsed) ? <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState && !(isGroup && data.metadata?.groupCollapsed) ? <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} /> : null}
-                {!referenceSelectionState && !(isGroup && data.metadata?.groupCollapsed) ? <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} /> : null}
+                {!referenceSelectionState && !collapsedGroup && (isGroup || !data.metadata?.groupFreeRect) ? <>
+                    <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} />
+                    <ResizeHandle corner="bottom-right" onMouseDown={handleResizeMouseDown} />
+                </> : null}
             </div>
 
             {!referenceSelectionState && !isGroup ? <ConnectionHandleDot side="left" visible={hovered || isSelected || isConnecting} onMouseDown={(event) => onConnectStart(event, data.id, "target")} /> : null}

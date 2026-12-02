@@ -71,7 +71,7 @@ import { registerCanvasViewCommands } from "@workbench/lib/canvas/canvas-view-co
 import { getGroupResourceNodes, getNodeMediaResource, isCanvasReferenceNode } from "@workbench/lib/canvas/canvas-resource-references";
 import { canvasNeighbors } from "@workbench/lib/canvas/graph-index";
 import { canGroupSelectedNodes, canUngroupSelectedNodes, findContainingGroupId, findGroupDropTarget, snapNodesIntoGroup } from "@infinite-canvas/shared/canvas/ops/groups";
-import { getConnectionTargetAnchor, normalizeConnection } from "@workbench/lib/canvas/canvas-node-geometry";
+import { collapsedGroupSize, getConnectionTargetAnchor, normalizeConnection } from "@workbench/lib/canvas/canvas-node-geometry";
 import {
     audioExtension,
     imageExtension,
@@ -262,15 +262,17 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     } }), [session]);
 
     const assetFolders = useAssetStore((state) => state.folders);
-    const [assetFolderTarget, setAssetFolderTarget] = useState<{ kind: "add"; nodeId: string; title: string; folderId: string } | null>(null);
-    useLayoutEffect(() => registerCanvasNodeMenus(session, (nodeId) => {
+    const [assetFolderTarget, setAssetFolderTarget] = useState<{ kind: "add"; nodeId: string; slotId?: string; title: string; folderId: string } | null>(null);
+    const openAssetFolderPicker = useCallback((nodeId: string, slotId?: string) => {
         const node = session.getSnapshot().nodes.find((item) => item.id === nodeId);
         if (!node) return;
         setAssetFolderTarget({
-            kind: "add", nodeId, title: node.title || "画布图片",
+            kind: "add", nodeId, slotId, title: node.title || "画布图片",
             folderId: isStoryReferenceNode(node.type) ? storyAssetFolderIds[node.type] : defaultAssetFolderId,
         });
-    }), [session]);
+    }, [session]);
+    useLayoutEffect(() => registerCanvasNodeMenus(session, openAssetFolderPicker), [session, openAssetFolderPicker]);
+    useLayoutEffect(() => bindHostActions(session, { nodePickAssetFolder: ({ nodeId, slotId }) => openAssetFolderPicker(nodeId, slotId) }), [session, openAssetFolderPicker]);
     useLayoutEffect(() => registerCanvasNodeCreation(session), [session]);
     useLayoutEffect(() => registerCanvasClipboard(session, (available) => { hasCanvasClipboard.current = available; }), [session]);
     useLayoutEffect(() => session.on("document.committed", () => {
@@ -511,9 +513,10 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
 
     const { displayNodes, hiddenGroups } = useMemo(() => {
         const collapsed = new Map(nodes.filter((node) => node.type === CanvasNodeType.Group && node.metadata?.groupCollapsed)
-            .map((node) => [node.id, { ...node, width: 240, height: 56 }]));
+            .map((node) => [node.id, { ...node, ...collapsedGroupSize }]));
         const hiddenGroups = new Map<string, CanvasNodeData>();
         const displayNodes = nodes.flatMap((node) => {
+            if (node.metadata?.referenceOnly) return [];
             const group = node.metadata?.groupId && collapsed.get(node.metadata.groupId);
             if (group) {
                 hiddenGroups.set(node.id, group);
@@ -594,7 +597,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         return connected;
     }, [nodes, connections, referencePickerNodeId, commandOptions]);
     const availableReferenceIds = useMemo(() => new Set(referenceConnectedNodeIds
-        ? nodes.filter((node) => !referenceConnectedNodeIds.has(node.id) && isCanvasReferenceNode(node, nodes, "render", commandOptions.scope)).map((node) => node.id)
+        ? nodes.filter((node) => !node.metadata?.referenceOnly && !referenceConnectedNodeIds.has(node.id) && isCanvasReferenceNode(node, nodes, "render", commandOptions.scope)).map((node) => node.id)
         : []), [nodes, referenceConnectedNodeIds, commandOptions, nodeRegistryVersion]);
     useAgentBridge({
         session,
@@ -705,6 +708,15 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
             if (!session.signal.aborted && !(error instanceof PluginError && (error.code === "PLUGIN_INACTIVE" || error.code === "PLUGIN_NOT_FOUND"))) void toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
         });
     }, [commandOptions, session]);
+
+    const toggleGroupAndCenter = useCallback((nodeId: string) => {
+        const node = session.getSnapshot().nodes.find((item) => item.id === nodeId);
+        if (node?.type !== CanvasNodeType.Group) return;
+        void commitCanvas([{ type: "update_node", id: nodeId, metadata: { groupCollapsed: !node.metadata?.groupCollapsed } }], [nodeId])
+            .then(() => view?.focusNode(nodeId, undefined, undefined, true)).catch((error) => {
+            if (!session.signal.aborted && !(error instanceof PluginError && error.code === "PLUGIN_INACTIVE")) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
+        });
+    }, [view, session, commitCanvas]);
 
     const undoCanvas = useCallback(() => {
         void executeCommand(canvasUndo, undefined, commandOptions).catch((error) => toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error));
@@ -834,11 +846,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         const initial = initialPositions.get(node.id);
                         return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
                     });
-                    const targetGroup = findGroupDropTarget(movedIds, moved);
-                    if (targetGroup) return { ...document, nodes: snapNodesIntoGroup(movedIds, moved, targetGroup) };
+                    const dropPosition = screenToCanvas(clientX, clientY);
+                    const targetGroup = findGroupDropTarget(movedIds, moved, dropPosition);
+                    if (targetGroup) return { ...document, nodes: snapNodesIntoGroup(movedIds, moved, targetGroup, dropPosition) };
                     return { ...document, nodes: moved.map((node) => {
-                        if (!movedIds.has(node.id) || node.type === CanvasNodeType.Group) return node;
-                        const groupId = findContainingGroupId(node, moved);
+                        if (!movedIds.has(node.id) || node.type === CanvasNodeType.Group ||
+                            (node.metadata?.groupId && movedIds.has(node.metadata.groupId))) return node;
+                        const groupId = findContainingGroupId(node, moved, false);
                         if (node.metadata?.groupId === groupId) return node;
                         return { ...node, metadata: { ...node.metadata, groupId } };
                     }) };
@@ -869,7 +883,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                 }
             }
         }
-    }, [focusNode]);
+    }, [focusNode, screenToCanvas]);
 
     const handleGlobalMouseMove = useCallback(
         (event: MouseEvent) => {
@@ -891,7 +905,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         const initial = initialPositions.get(node.id);
                         return initial ? { ...node, position: { x: initial.x + dx, y: initial.y + dy } } : node;
                     });
-                    setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes)?.id || null);
+                    setDropTargetGroupId(findGroupDropTarget(movedIds, previewNodes, screenToCanvas(event.clientX, event.clientY))?.id || null);
                     try { previewRef.current!.update((document) => ({ ...document, nodes:
                         document.nodes.map((node) => {
                             const initial = initialPositions.get(node.id);
@@ -1098,7 +1112,13 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
     );
 
     const handleNodeResize = useCallback((nodeId: string, width: number, height: number, position?: Position) => {
-        try { previewRef.current!.update((document) => ({ ...document, nodes: document.nodes.map((node) => (node.id === nodeId ? { ...node, width, height, position: position || node.position } : node)) })); }
+        try {
+            const resizedGroupId = nodesRef.current.some((node) => node.id === nodeId && node.type === CanvasNodeType.Group && node.metadata?.groupLayout === "grid") ? nodeId : undefined;
+            previewRef.current!.update((document) => ({
+                ...document,
+                nodes: document.nodes.map((node) => node.id === nodeId ? { ...node, width, height, position: position || node.position } : node),
+            }), resizedGroupId);
+        }
         catch (error) { console.error("[canvas] resize cancelled", error); }
     }, []);
 
@@ -1257,6 +1277,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                             onResize={handleNodeResize}
                             onResizeEnd={handleNodeResizeEnd}
                             onTitleChange={handleNodeTitleChange}
+                            onCenter={toggleGroupAndCenter}
                             onSelectReference={referenceConnectedNodeIds ? selectNodeReference : undefined}
                             onContextMenu={handleNodeContextMenu}
                         />
@@ -1388,7 +1409,7 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                     onMove={(folderId) => {
                         if (!assetFolderTarget || !folderId || !folderPath(useAssetStore.getState().folders, folderId).length) return;
                         setAssetFolderTarget(null);
-                        void hostActions.nodeSaveAsset({ nodeId: assetFolderTarget.nodeId, folderId }, session.signal).catch((error) => {
+                        void hostActions.nodeSaveAsset({ nodeId: assetFolderTarget.nodeId, slotId: assetFolderTarget.slotId, folderId }, session.signal).catch((error) => {
                             if (!session.signal.aborted) toast.error(getPluginErrorMessage(error), workbenchMessageOptions.error);
                         });
                     }}

@@ -56,7 +56,7 @@ function resultSource(asset: GeneratedAsset) {
 
 export async function saveGeneratedAsset(asset: GeneratedAsset): Promise<boolean> {
     const existing = asset.data.storageKey
-        ? useAssetStore.getState().assets.find((item) => item.kind !== "text" && item.data.storageKey === asset.data.storageKey)
+        ? useAssetStore.getState().assets.find((item) => item.kind !== "text" && item.kind !== "group" && item.data.storageKey === asset.data.storageKey)
         : undefined;
     if (existing) return existing.kind === asset.kind;
     const id = useAssetStore.getState().addAsset(asset);

@@ -48,7 +48,7 @@ export function registerCanvasNodeMenus(session: CanvasSession, openAssetFolderP
                 };
                 if (target.location === "canvas.selectionToolbar") return [...actions, ...items, deleteAction];
                 const node = canvas.getNodes().find((item) => item.id === target.nodeId);
-                if (node && (node.type === CanvasNodeType.Group || isImageCanvasNode(node.type))) actions.push({
+                if (node && (node.type === CanvasNodeType.Group || node.type === CanvasNodeType.Video || isImageCanvasNode(node.type))) actions.push({
                     id: "builtin:rename", type: "action", icon: <Pencil />, title: "重命名",
                     run: () => hostActions.nodeRename({ nodeId: node.id }),
                 });

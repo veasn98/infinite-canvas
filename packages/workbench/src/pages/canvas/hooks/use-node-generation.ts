@@ -11,6 +11,8 @@ import { PluginError, getPluginErrorMessage } from "@infinite-canvas/shared/plug
 import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { canvasStylePrompt } from "@workbench/stores/use-canvas-style-store";
 import { storyAssetFolderIds } from "@infinite-canvas/shared/sync-records";
+import { mapCanvasResources } from "@infinite-canvas/shared/canvas/ops/archive-resources";
+import { cloneNodeForCopy } from "@workbench/lib/canvas/node-copy";
 import { CanvasNodeType, isImageCanvasNode, isStoryReferenceNode, isCanvasTaskBinding, isWebVideoTaskOwner, type CanvasNodeData, type CanvasNodeMetadata, type CanvasNodeImage, type CanvasNodeText, type CanvasWebVideoTask } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
@@ -840,27 +842,28 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
     );
 
     const saveNodeAsset = useCallback(
-        async (node: CanvasNodeData, context: CommandContext, folderId?: string) => {
-            const resource = readNodeResource(node, "execute", context.scope);
+        async (node: CanvasNodeData, context: CommandContext, folderId?: string, slotId?: string) => {
+            const resource = readNodeResource(node, "execute", context.scope, slotId);
+            const image = node.metadata?.images?.find((item) => item.id === slotId);
             if (resource?.kind === "text") {
                 const content = resource.text;
                 if (!content) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 addAsset({
-                    kind: "text", title: node.metadata?.prompt?.slice(0, 24) || "画布文本",
+                    kind: "text", folderId, title: node.metadata?.prompt?.slice(0, 24) || "画布文本",
                     coverUrl: "", source: "Canvas", data: { content },
                     metadata: { source: "canvas", nodeId: node.id },
                 });
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
                 return;
             }
-            if (resource?.kind === "video") {
+            if (resource?.kind === "video" || resource?.kind === "audio") {
                 if (!(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
                 addAsset({
-                    kind: "video",
-                    title: node.metadata?.prompt?.slice(0, 24) || "画布视频",
+                    kind: resource.kind, folderId,
+                    title: node.title || (resource.kind === "video" ? "画布视频" : "画布音频"),
                     coverUrl: "",
                     source: "Canvas",
-                    data: { url: resource.url, storageKey: resource.storageKey, width: node.width, height: node.height, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || "video/mp4" },
+                    data: { url: resource.url, storageKey: resource.storageKey, width: node.width, height: node.height, bytes: node.metadata?.bytes || 0, mimeType: node.metadata?.mimeType || (resource.kind === "video" ? "video/mp4" : "audio/mpeg") },
                     metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
                 });
                 toast.success("已加入我的资产", workbenchMessageOptions.success);
@@ -869,17 +872,17 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
             if (resource?.kind !== "image" || !(resource.storageKey || resource.url)) throw new PluginError("PLUGIN_OPERATION_FAILED");
             addAsset({
                 kind: "image",
-                title: isStoryReferenceNode(node.type) ? node.title : node.metadata?.prompt?.slice(0, 24) || "画布图片",
+                title: node.title || node.metadata?.prompt?.slice(0, 24) || "画布图片",
                 folderId: folderId ?? (isStoryReferenceNode(node.type) ? storyAssetFolderIds[node.type] : undefined),
                 coverUrl: "",
                 source: "Canvas",
                 data: {
                     dataUrl: resource.url,
                     storageKey: resource.storageKey,
-                    width: node.metadata?.naturalWidth || node.width,
-                    height: node.metadata?.naturalHeight || node.height,
-                    bytes: node.metadata?.bytes || (resource.url ? getDataUrlByteSize(resource.url) : 0),
-                    mimeType: node.metadata?.mimeType || "image/png",
+                    width: image?.naturalWidth || node.metadata?.naturalWidth || node.width,
+                    height: image?.naturalHeight || node.metadata?.naturalHeight || node.height,
+                    bytes: image?.bytes || node.metadata?.bytes || (resource.url ? getDataUrlByteSize(resource.url) : 0),
+                    mimeType: image?.mimeType || node.metadata?.mimeType || "image/png",
                 },
                 metadata: { source: "canvas", nodeId: node.id, prompt: node.metadata?.prompt },
             });
@@ -932,7 +935,25 @@ export function useNodeGeneration(session: CanvasSession, { setDialogNodeId, cap
         disposers.push(bindHostActions(session, {
             ...createImageEditCommands({ session, getConfig: () => handlers.current.effectiveConfig, startGenerationRequest, finishGenerationRequest, task, applyImageResult, setRunningNodeId }),
             nodeCreateImageFromText: ({ nodeId }, context) => handlers.current.generateImageFromTextNode(getNode(nodeId, context), context),
-            nodeSaveAsset: ({ nodeId, folderId }, context) => handlers.current.saveNodeAsset(getNode(nodeId, context), context, folderId),
+            nodeSaveAsset: async ({ nodeId, folderId, slotId }, context) => {
+                const node = getNode(nodeId, context);
+                if (node.type !== CanvasNodeType.Group) return handlers.current.saveNodeAsset(node, context, folderId, slotId);
+                const snapshot = session.getSnapshot();
+                const members = snapshot.nodes.filter((item) => item.id === nodeId || item.metadata?.groupId === nodeId);
+                const ids = new Set(members.map((item) => item.id));
+                const inputIds = new Set(snapshot.connections.filter((edge) => ids.has(edge.toNodeId)).map((edge) => edge.fromNodeId));
+                const references = snapshot.nodes.filter((item) => item.metadata?.referenceOnly && inputIds.has(item.id) && !ids.has(item.id));
+                for (const item of references) ids.add(item.id);
+                const nodes = [...members, ...references].map(cloneNodeForCopy);
+                const connections = snapshot.connections.filter((edge) => ids.has(edge.fromNodeId) && ids.has(edge.toNodeId));
+                addAsset({
+                    kind: "group", folderId, title: node.title || "画布组", coverUrl: "", source: "Canvas",
+                    data: mapCanvasResources({ nodes, connections }, (resource) => resource.key),
+                });
+                await flushAssetWrites();
+                context.signal.throwIfAborted();
+                toast.success("已将整组添加到资产", workbenchMessageOptions.success);
+            },
             nodeSelectReferences: ({ nodeId }, context) => {
                 getNode(nodeId, context);
                 context.canvas!.setSelection({ nodeIds: [nodeId], connectionId: null });

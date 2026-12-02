@@ -1,4 +1,4 @@
-import { CanvasNodeType, type CanvasNodeData, type CanvasConnection } from "../schema/canvas.js";
+import { CanvasNodeType, type CanvasNodeData, type CanvasConnection, type Position } from "../schema/canvas.js";
 
 export function nodeBounds(nodes: CanvasNodeData[]) {
     return nodes.reduce(
@@ -12,10 +12,21 @@ export function nodeBounds(nodes: CanvasNodeData[]) {
     );
 }
 
+type NodeRect = Pick<CanvasNodeData, "position" | "width" | "height">;
+
+function pointInside(rect: NodeRect, { x, y }: Position) {
+    return x >= rect.position.x && x <= rect.position.x + rect.width && y >= rect.position.y && y <= rect.position.y + rect.height;
+}
+
+export function findGridGroupAt(position: Position, nodes: readonly (NodeRect & {
+    id: string; type: string; metadata?: { groupLayout?: "free" | "grid"; groupCollapsed?: boolean };
+})[]) {
+    return nodes.findLast((node) => node.type === CanvasNodeType.Group && node.metadata?.groupLayout === "grid" &&
+        !node.metadata.groupCollapsed && pointInside(node, position));
+}
+
 function centerInside(outer: CanvasNodeData, inner: CanvasNodeData) {
-    const centerX = inner.position.x + inner.width / 2;
-    const centerY = inner.position.y + inner.height / 2;
-    return centerX >= outer.position.x && centerX <= outer.position.x + outer.width && centerY >= outer.position.y && centerY <= outer.position.y + outer.height;
+    return pointInside(outer, { x: inner.position.x + inner.width / 2, y: inner.position.y + inner.height / 2 });
 }
 
 // 节点中心落在组内，或节点比组大、盖住了组的中心，都视为放入该组。
@@ -23,7 +34,7 @@ function containsCenter(group: CanvasNodeData, node: CanvasNodeData) {
     return centerInside(group, node) || centerInside(node, group);
 }
 
-export function findGroupDropTarget(movedIds: Set<string>, nodes: CanvasNodeData[]) {
+export function findGroupDropTarget(movedIds: Set<string>, nodes: CanvasNodeData[], dropPosition?: Position) {
     if (nodes.some((node) => movedIds.has(node.id) && node.type === CanvasNodeType.Group)) return null;
     const movingNodes = nodes.filter((node) => movedIds.has(node.id) && node.type !== CanvasNodeType.Group);
     if (!movingNodes.length) return null;
@@ -31,12 +42,24 @@ export function findGroupDropTarget(movedIds: Set<string>, nodes: CanvasNodeData
     for (let index = nodes.length - 1; index >= 0; index -= 1) {
         const group = nodes[index];
         if (group.type !== CanvasNodeType.Group || group.metadata?.groupCollapsed || movedIds.has(group.id)) continue;
-        if (movingNodes.some((node) => containsCenter(group, node))) return group;
+        if (group.metadata?.groupLayout === "grid" && dropPosition ? pointInside(group, dropPosition) : movingNodes.some((node) => containsCenter(group, node))) return group;
     }
     return null;
 }
 
-export function snapNodesIntoGroup(movedIds: Set<string>, nodes: CanvasNodeData[], group: CanvasNodeData) {
+export function snapNodesIntoGroup(movedIds: Set<string>, nodes: CanvasNodeData[], group: CanvasNodeData, dropPosition?: Position) {
+    if (group.metadata?.groupLayout === "grid") {
+        const moving = movedIds.size === 1 ? nodes.find((node) => movedIds.has(node.id)) : undefined;
+        const index = moving?.metadata?.groupId === group.id ? moving.metadata.groupGridIndex : undefined;
+        const target = index === undefined ? undefined : nodes.find((node) => node.metadata?.groupId === group.id &&
+            !movedIds.has(node.id) && (dropPosition ? pointInside(node, dropPosition) : centerInside(node, moving!)));
+        return nodes.map((node) => {
+            if (node.id === target?.id) return { ...node, metadata: { ...node.metadata, groupGridIndex: index } };
+            if (!movedIds.has(node.id) || node.type === CanvasNodeType.Group) return node;
+            const groupGridIndex = target ? target.metadata?.groupGridIndex : node.metadata?.groupId === group.id ? node.metadata.groupGridIndex : undefined;
+            return { ...node, metadata: { ...node.metadata, groupId: group.id, groupGridIndex } };
+        });
+    }
     const movingNodes = nodes.filter((node) => movedIds.has(node.id) && node.type !== CanvasNodeType.Group);
     if (!movingNodes.length) return nodes;
     const pad = 24;
@@ -141,7 +164,7 @@ export function setGroupMembers(groupId: string, memberIds: Set<string>, nodes: 
     const members = nodes.filter((node) => memberIds.has(node.id));
     if (members.length !== memberIds.size || members.some((node) => node.type === CanvasNodeType.Group)) throw new Error("GROUP_MEMBER_INVALID");
     const previousGroupIds = new Set(members.flatMap((node) => node.metadata?.groupId && node.metadata.groupId !== groupId ? [node.metadata.groupId] : []));
-    const rect = members.length ? getGroupWrapRect(members) : null;
+    const rect = members.length && group.metadata?.groupLayout !== "grid" ? getGroupWrapRect(members) : null;
     const updated = nodes.map((node) => {
         if (node.id === groupId && rect) return { ...node, position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height };
         if (memberIds.has(node.id)) return { ...node, metadata: { ...node.metadata, groupId } };
@@ -151,11 +174,106 @@ export function setGroupMembers(groupId: string, memberIds: Set<string>, nodes: 
     return withoutRemoved(updated, connections, emptyGroupIds(updated, previousGroupIds));
 }
 
-export function findContainingGroupId(node: CanvasNodeData, nodes: CanvasNodeData[]) {
+const DEFAULT_GRID_COLUMNS = 3;
+const GRID_CELL_WIDTH = 240;
+const GRID_CELL_HEIGHT = 160;
+const GRID_GAP = 28;
+const DEFAULT_GRID_WIDTH = DEFAULT_GRID_COLUMNS * GRID_CELL_WIDTH + (DEFAULT_GRID_COLUMNS - 1) * GRID_GAP + GROUP_WRAP_PADDING * 2;
+
+function visualMemberOrder(members: CanvasNodeData[]) {
+    const rows: CanvasNodeData[][] = [];
+    for (const node of [...members].sort((a, b) => a.position.y - b.position.y)) {
+        const row = rows.at(-1);
+        const first = row?.[0];
+        if (row && first && node.position.y - first.position.y < Math.min(first.height, node.height) / 2) row.push(node);
+        else rows.push([node]);
+    }
+    return rows.flatMap((row) => row.sort((a, b) => a.position.x - b.position.x));
+}
+
+export function layoutGridGroups(nodes: CanvasNodeData[], previous: readonly CanvasNodeData[], resizedGroupId?: string) {
+    const groups = new Map(nodes.filter((node) => node.type === CanvasNodeType.Group).map((node) => [node.id, node]));
+    const before = new Map(previous.map((node) => [node.id, node]));
+    const membersByGroup = new Map<string, CanvasNodeData[]>();
+    const updates = new Map<string, CanvasNodeData>();
+    for (const node of nodes) {
+        const groupId = node.metadata?.groupId;
+        const group = groupId ? groups.get(groupId) : undefined;
+        if (group?.metadata?.groupLayout === "grid") {
+            const members = membersByGroup.get(group.id) ?? [];
+            members.push(node);
+            membersByGroup.set(group.id, members);
+            continue;
+        }
+        const rect = node.metadata?.groupFreeRect;
+        if (!rect) continue;
+        if (node.type === CanvasNodeType.Group) {
+            if (node.metadata?.groupLayout === "grid") continue;
+            updates.set(node.id, { ...node, ...rect, metadata: { ...node.metadata, groupFreeRect: undefined, groupGridHeight: undefined } });
+        } else {
+            const oldGroupId = before.get(node.id)?.metadata?.groupId;
+            const freeGroup = groupId && groupId === oldGroupId ? group?.metadata?.groupFreeRect : undefined;
+            const position = freeGroup
+                ? { x: freeGroup.position.x + rect.position.x, y: freeGroup.position.y + rect.position.y }
+                : { x: node.position.x + (node.width - rect.width) / 2, y: node.position.y + (node.height - rect.height) / 2 };
+            updates.set(node.id, { ...node, position, width: rect.width, height: rect.height, metadata: { ...node.metadata, groupFreeRect: undefined, groupGridIndex: undefined } });
+        }
+    }
+
+    for (const group of groups.values()) {
+        if (group.metadata?.groupLayout !== "grid") continue;
+        const oldGroup = before.get(group.id);
+        const entering = oldGroup !== undefined && oldGroup.metadata?.groupLayout !== "grid";
+        const original = group.metadata.groupFreeRect ?? { position: group.position, width: group.width, height: group.height };
+        const moved = oldGroup?.metadata?.groupFreeRect && oldGroup.width === group.width && oldGroup.height === group.height && resizedGroupId !== group.id;
+        const dx = moved ? group.position.x - oldGroup.position.x : 0;
+        const dy = moved ? group.position.y - oldGroup.position.y : 0;
+        const freeRect = dx || dy ? { ...original, position: { x: original.position.x + dx, y: original.position.y + dy } } : original;
+        const requestedHeight = resizedGroupId === group.id && oldGroup?.height !== group.height ? group.height : group.metadata.groupGridHeight;
+        const width = entering ? DEFAULT_GRID_WIDTH : group.width;
+        const innerWidth = Math.max(1, width - GROUP_WRAP_PADDING * 2);
+        const columns = Math.max(1, Math.floor((innerWidth + GRID_GAP) / (GRID_CELL_WIDTH + GRID_GAP)));
+        const cellWidth = (innerWidth - (columns - 1) * GRID_GAP) / columns;
+        const members = membersByGroup.get(group.id) ?? [];
+        const rank = (node: CanvasNodeData) => {
+            const old = before.get(node.id);
+            return old && old.metadata?.groupId !== group.id ? Number.MAX_SAFE_INTEGER
+                : node.metadata?.groupGridIndex ?? old?.metadata?.groupGridIndex ?? Number.MAX_SAFE_INTEGER;
+        };
+        const sorted = entering ? visualMemberOrder(members) : [...members].sort((a, b) => rank(a) - rank(b));
+        sorted.forEach((node, index) => {
+            const previousGroup = before.get(node.id)?.metadata?.groupId;
+            const sameGroup = previousGroup === undefined || previousGroup === group.id;
+            const saved = node.metadata?.groupFreeRect;
+            const rect = sameGroup && saved ? saved : {
+                position: { x: node.position.x - freeRect.position.x, y: node.position.y - freeRect.position.y },
+                width: saved?.width ?? node.width, height: saved?.height ?? node.height,
+            };
+            const scale = Math.min(1, cellWidth / rect.width, GRID_CELL_HEIGHT / rect.height);
+            const w = rect.width * scale;
+            const h = rect.height * scale;
+            const x = group.position.x + GROUP_WRAP_PADDING + (index % columns) * (cellWidth + GRID_GAP) + (cellWidth - w) / 2;
+            const y = group.position.y + GROUP_WRAP_TOP_PADDING + Math.floor(index / columns) * (GRID_CELL_HEIGHT + GRID_GAP) + (GRID_CELL_HEIGHT - h) / 2;
+            if (node.position.x !== x || node.position.y !== y || node.width !== w || node.height !== h ||
+                node.metadata?.groupGridIndex !== index || saved !== rect) {
+                updates.set(node.id, { ...node, position: { x, y }, width: w, height: h, metadata: { ...node.metadata, groupGridIndex: index, groupFreeRect: rect } });
+            }
+        });
+        const rows = Math.ceil(sorted.length / columns);
+        const contentHeight = GROUP_WRAP_TOP_PADDING + GROUP_WRAP_PADDING + rows * GRID_CELL_HEIGHT + Math.max(0, rows - 1) * GRID_GAP;
+        const height = Math.max(160, contentHeight, requestedHeight ?? 0);
+        if (width !== group.width || height !== group.height || freeRect !== group.metadata.groupFreeRect || requestedHeight !== group.metadata.groupGridHeight) {
+            updates.set(group.id, { ...group, width, height, metadata: { ...group.metadata, groupFreeRect: freeRect, groupGridHeight: requestedHeight } });
+        }
+    }
+    return updates.size ? nodes.map((node) => updates.get(node.id) ?? node) : nodes;
+}
+
+export function findContainingGroupId(node: CanvasNodeData, nodes: CanvasNodeData[], includeGrid = true) {
     // Called once per moved node when a drag ends, so avoid copying the node list each time.
     for (let index = nodes.length - 1; index >= 0; index -= 1) {
         const group = nodes[index];
-        if (group.type === CanvasNodeType.Group && !group.metadata?.groupCollapsed && group.id !== node.id && containsCenter(group, node)) return group.id;
+        if (group.type === CanvasNodeType.Group && !group.metadata?.groupCollapsed && (includeGrid || group.metadata?.groupLayout !== "grid") && group.id !== node.id && containsCenter(group, node)) return group.id;
     }
     return undefined;
 }

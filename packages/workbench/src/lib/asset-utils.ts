@@ -17,6 +17,7 @@ export function serializeAsset(asset: Asset): Asset {
 }
 
 export function toCanvasAssetInput(asset: Asset): CanvasAssetInput {
+    if (asset.kind === "group") return { kind: "group", title: asset.title, graph: asset.data };
     const nodeType = asset.folderId === storyAssetFolderIds.character ? "character"
         : asset.folderId === storyAssetFolderIds.scene ? "scene" : undefined;
     if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title, ...(nodeType && { nodeType }) };

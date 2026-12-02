@@ -3,11 +3,13 @@ import { nanoid } from "nanoid";
 import type { CanvasAssetInput, CanvasSnapshot, PluginCommand } from "@infinite-canvas/plugin-sdk";
 import { canvasInsertAsset, commands, nodeOpenPanel } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@infinite-canvas/shared/canvas/schema/canvas";
+import { findGridGroupAt } from "@infinite-canvas/shared/canvas/ops/groups";
 import { NODE_DEFAULT_SIZE } from "@infinite-canvas/shared/canvas/schema/node-specs";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import { executeCommand } from "@workbench/lib/plugins/commands";
 import { builtinPlugin } from "@workbench/lib/plugins/registry";
+import { cloneCanvasFragment } from "./node-copy";
 import { createCanvasNode } from "./canvas-node-factory";
 import { findNearbyNodePosition } from "./canvas-node-placement";
 import { fitNodeSize } from "./canvas-node-size";
@@ -22,6 +24,20 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
             if (session.signal.aborted || context.canvas?.projectId !== session.projectId) throw new PluginError("PLUGIN_PROJECT_CHANGED");
             const canvas = context.canvas;
             const signal = AbortSignal.any([context.signal, session.signal]);
+            if (asset.kind === "group") {
+                if (referenceTargetId !== undefined) throw new PluginError("PLUGIN_OPERATION_FAILED");
+                const { nodes, connections } = cloneCanvasFragment(asset.graph, position, true, (bounds) => findNearbyNodePosition(bounds, canvas.getNodes()));
+                const group = nodes.find((item) => item.type === CanvasNodeType.Group);
+                if (!group) throw new PluginError("PLUGIN_NOT_FOUND");
+                group.title = asset.title;
+                await commitHostTransaction(canvas, [
+                    ...nodes.map((node) => ({ type: "add_node" as const, node })),
+                    ...connections.map((connection) => ({ type: "connect_nodes" as const, connection })),
+                ], { selection: { nodeIds: [group.id], connectionId: null } });
+                await session.flush();
+                signal.throwIfAborted();
+                return canvas.getSnapshot();
+            }
             let node: CanvasNodeData;
             if (asset.kind === "text") {
                 node = {
@@ -45,12 +61,12 @@ export function registerCanvasAssetInsert(session: CanvasSession) {
             if (referenceTargetId !== undefined) {
                 const target = canvas.getNodes().find((item) => item.id === referenceTargetId);
                 if (!target) throw new PluginError("PLUGIN_NOT_FOUND");
-                const inputs = new Set(canvas.getSnapshot().connections.filter((edge) => edge.toNodeId === target.id).map((edge) => edge.fromNodeId));
-                const y = canvas.getNodes().reduce((top, item) => inputs.has(item.id) ? Math.max(top, item.position.y + item.height + 32) : top, target.position.y);
-                node.position = { x: target.position.x - node.width - 32, y };
+                node.metadata = { ...node.metadata, referenceOnly: true };
                 ops.push({ type: "connect_nodes", connection: { id: nanoid(), fromNodeId: node.id, toNodeId: target.id } });
             }
-            node.position = findNearbyNodePosition(node, canvas.getNodes());
+            const group = referenceTargetId === undefined && findGridGroupAt(position, canvas.getNodes());
+            if (group) node.metadata = { ...node.metadata, groupId: group.id };
+            else if (referenceTargetId === undefined) node.position = findNearbyNodePosition(node, canvas.getNodes());
             commitHostTransaction(canvas, ops, referenceTargetId === undefined ? { selection: { nodeIds: [node.id], connectionId: null } } : undefined);
             signal.throwIfAborted();
             if (referenceTargetId === undefined && asset.kind === "image") await executeCommand(nodeOpenPanel, { nodeId: node.id }, { scope: context.scope, signal, session });

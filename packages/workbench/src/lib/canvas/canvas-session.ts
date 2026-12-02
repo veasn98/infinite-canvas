@@ -3,6 +3,7 @@ import { ModelExecutionError } from "@infinite-canvas/shared/model-http";
 import { nanoid } from "nanoid";
 import { z } from "zod";
 import { applyOps, canvasDocumentOpSchema, type CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
+import { layoutGridGroups } from "@infinite-canvas/shared/canvas/ops/groups";
 import type { CanvasGraph } from "@infinite-canvas/shared/canvas/schema/canvas";
 import { PluginError } from "@infinite-canvas/shared/plugins";
 import { readonlySnapshot } from "@infinite-canvas/plugin-sdk/readonly-snapshot";
@@ -114,9 +115,13 @@ export class CanvasSession implements PublicCanvasSession {
         return nodeIds.length === this.snapshot.selection.nodeIds.length && nodeIds.every((id, index) => id === this.snapshot.selection.nodeIds[index]) && connectionId === this.snapshot.selection.connectionId ? this.snapshot.selection : { nodeIds, connectionId };
     }
 
-    private commit(graph: CanvasGraph, options: TransactionOptions, history = true, removedNodeIds?: readonly string[]) {
+    private commit(graph: CanvasGraph, options: TransactionOptions, history = true, removedNodeIds?: readonly string[], resizedGroupId?: string) {
         this.assertActive();
         const before = this.snapshot;
+        if (graph.nodes !== this.document.nodes) {
+            const nodes = layoutGridGroups(graph.nodes, this.document.nodes, resizedGroupId);
+            if (nodes !== graph.nodes) graph = { ...graph, nodes };
+        }
         const changed = graph.nodes !== this.document.nodes || graph.connections !== this.document.connections;
         const visualGraph = !changed && this.preview ? this.preview.graph : graph;
         const selection = this.selected(visualGraph, options.selection);
@@ -181,18 +186,20 @@ export class CanvasSession implements PublicCanvasSession {
     beginPreview() {
         this.assertActive();
         if (this.preview) throw new PluginError("PLUGIN_OPERATION_FAILED");
-        const preview = { graph: this.document };
+        const preview: { graph: CanvasGraph; resizedGroupId?: string } = { graph: this.document };
         this.preview = preview;
         const active = () => { this.assertActive(); if (this.preview !== preview) throw new PluginError("PLUGIN_INACTIVE"); };
         return {
-            update: (updater: (graph: CanvasGraph) => CanvasGraph) => {
+            update: (updater: (graph: CanvasGraph) => CanvasGraph, resizedGroupId?: string) => {
                 active();
                 const graph = applyOps(preview.graph, [{ type: "replace_graph", graph: updater(preview.graph) }]);
                 preview.graph = readonlySnapshot(graph) as CanvasGraph;
-                this.snapshot = readonlySnapshot({ ...this.snapshot, ...preview.graph }) as CanvasSessionSnapshot;
+                preview.resizedGroupId = resizedGroupId;
+                const nodes = resizedGroupId ? layoutGridGroups(preview.graph.nodes, this.document.nodes, resizedGroupId) : preview.graph.nodes;
+                this.snapshot = readonlySnapshot({ ...this.snapshot, ...preview.graph, nodes }) as CanvasSessionSnapshot;
                 this.announce(() => this.publish());
             },
-            commit: (source: CanvasChangeSource) => { active(); const result = this.commit(preview.graph, { source }); this.preview = undefined; return result; },
+            commit: (source: CanvasChangeSource) => { active(); const result = this.commit(preview.graph, { source }, true, undefined, preview.resizedGroupId); this.preview = undefined; return result; },
             cancel: () => {
                 active();
                 this.preview = undefined;
