@@ -34,7 +34,8 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         hasMoved: false,
         startedOnBackground: false,
     });
-    const suppressContextMenu = useRef(false);
+    const rightPressTarget = useRef<Element | null>(null);
+    const openingCanvasMenu = useRef(false);
     const scaleRef = useRef(viewport.k);
     const frameRef = useRef<number | null>(null);
     const nextViewportRef = useRef<ViewportTransform | null>(null);
@@ -72,6 +73,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             heldKeys.clear();
             setTemporaryTool(false);
             panState.current.isPanning = false;
+            rightPressTarget.current = null;
             setIsPanning(false);
             document.body.style.cursor = "";
         };
@@ -113,7 +115,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
 
     const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>, secondary = false) => {
         if (secondary !== (event.button === 2) || panState.current.isPanning) return;
-        if (secondary) suppressContextMenu.current = false;
+
         const target = event.target instanceof Element ? event.target : null;
         if (!target || !event.currentTarget.contains(target) || target.closest(navigationBoundary)) return;
         if (target?.closest("[data-connection-create-menu]")) return;
@@ -122,10 +124,9 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
         const shouldPan = secondary || event.button === 1 || (event.button === 0 && activeTool === "pan" && isBackgroundClick);
 
         if (shouldPan) {
-            if (!secondary) {
-                event.preventDefault();
-                event.currentTarget.setPointerCapture(event.pointerId);
-            }
+            event.preventDefault();
+            if (secondary) rightPressTarget.current = target;
+            event.currentTarget.setPointerCapture(event.pointerId);
             panState.current = {
                 isPanning: true,
                 button: event.button,
@@ -167,8 +168,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             if (!panState.current.hasMoved && Math.hypot(dx, dy) > 3) {
                 panState.current.hasMoved = true;
                 if (panState.current.button === 2) {
-                    suppressContextMenu.current = true;
-                    containerRef.current?.setPointerCapture(event.pointerId);
+
                     setIsPanning(true);
                     document.body.style.cursor = "grabbing";
                 }
@@ -194,8 +194,24 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
                 onCanvasDeselect?.();
             }
             panState.current.isPanning = false;
+            const menuTarget = rightPressTarget.current;
+            rightPressTarget.current = null;
             setIsPanning(false);
             document.body.style.cursor = "";
+            const distance = Math.hypot(event.clientX - panState.current.startX, event.clientY - panState.current.startY);
+            if (event.type !== "pointerup" || panState.current.hasMoved || distance > 3 || !menuTarget?.isConnected) return;
+
+            // Decide whether to open the menu at release, even if the browser fires contextmenu on press.
+            openingCanvasMenu.current = true;
+            try {
+                menuTarget.dispatchEvent(new MouseEvent("contextmenu", {
+                    bubbles: true, cancelable: true, button: 2,
+                    clientX: event.clientX, clientY: event.clientY,
+                    shiftKey: event.shiftKey, altKey: event.altKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey,
+                }));
+            } finally {
+                openingCanvasMenu.current = false;
+            }
         };
 
         window.addEventListener("pointermove", handlePointerMove);
@@ -206,7 +222,7 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             window.removeEventListener("pointerup", handlePointerUp);
             window.removeEventListener("pointercancel", handlePointerUp);
         };
-    }, [containerRef, onCanvasDeselect, onViewportChange]);
+    }, [onCanvasDeselect, onViewportChange]);
 
     useEffect(() => {
         const container = containerRef.current;
@@ -233,11 +249,15 @@ export function InfiniteCanvas({ containerRef, viewport, tool, backgroundMode = 
             style={{ background: theme.canvas.background, cursor }}
             onPointerDownCapture={(event) => handlePointerDown(event, true)}
             onPointerDown={(event) => handlePointerDown(event)}
+            onMouseDownCapture={(event) => {
+                if (event.button === 2 && rightPressTarget.current) event.preventDefault();
+            }}
             onDoubleClick={handleDoubleClick}
             onWheel={handleWheel}
             onContextMenuCapture={(event) => {
-                if (!suppressContextMenu.current || event.button !== 2) return;
-                suppressContextMenu.current = false;
+                if (openingCanvasMenu.current || event.button !== 2) return;
+                const target = event.target;
+                if (!(target instanceof Element) || !event.currentTarget.contains(target) || target.closest(navigationBoundary)) return;
                 event.preventDefault();
                 event.stopPropagation();
             }}

@@ -37,7 +37,14 @@ export function registerCanvasNodeMenus(session: CanvasSession, openAssetFolderP
                         },
                     });
                 }
-                if (target.location === "canvas.selectionToolbar") return [...actions, ...items];
+                const deleteIds = target.location === "canvas.nodeContext" && !selected.has(target.nodeId) ? [target.nodeId] : nodeIds;
+                const deleteAction: PluginMenuItem = {
+                    id: "builtin:delete", type: "action", icon: <Trash2 />,
+                    title: deleteIds.length > 1 ? "删除选中" : "删除", danger: true,
+                    disabled: !ctx.commands.canExecute(canvasDeleteNodes, { nodeIds: deleteIds }, options),
+                    run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: deleteIds }, options),
+                };
+                if (target.location === "canvas.selectionToolbar") return [...actions, ...items, deleteAction];
                 const node = canvas.getNodes().find((item) => item.id === target.nodeId);
                 const image = node && readNodeResource(node, "render", canvas.scope);
                 if (image?.kind === "image" && (image.storageKey || image.url)) actions.push({
@@ -48,11 +55,7 @@ export function registerCanvasNodeMenus(session: CanvasSession, openAssetFolderP
                     id: "builtin:duplicate", type: "action", icon: <Plus />, title: "复制",
                     disabled: !ctx.commands.canExecute(nodeDuplicate, { nodeId: target.nodeId }, options),
                     run: () => ctx.commands.execute(nodeDuplicate, { nodeId: target.nodeId }, options),
-                }, ...items, {
-                    id: "builtin:delete", type: "action", icon: <Trash2 />, title: "删除", danger: true,
-                    disabled: !ctx.commands.canExecute(canvasDeleteNodes, { nodeIds: [target.nodeId] }, options),
-                    run: () => ctx.commands.execute(canvasDeleteNodes, { nodeIds: [target.nodeId] }, options),
-                }];
+                }, ...items, deleteAction];
             },
         },
     });
