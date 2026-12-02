@@ -255,6 +255,12 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
         setDialogNodeId(null);
         setContextMenu(null);
     }), [session]);
+    const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+    useLayoutEffect(() => bindHostActions(session, { nodeRename: ({ nodeId }) => {
+        const node = session.getSnapshot().nodes.find((item) => item.id === nodeId);
+        if (node) setRenameTarget({ id: node.id, title: node.title ?? "" });
+    } }), [session]);
+
     const assetFolders = useAssetStore((state) => state.folders);
     const [assetFolderTarget, setAssetFolderTarget] = useState<{ kind: "add"; nodeId: string; title: string; folderId: string } | null>(null);
     useLayoutEffect(() => registerCanvasNodeMenus(session, (nodeId) => {
@@ -1358,6 +1364,21 @@ function InfiniteCanvasPage({ project, session }: { project: CanvasProject; sess
                         onClose={() => setContextMenu(null)}
                     />
                 ) : null}
+
+                <CanvasDialog title="重命名节点" open={renameTarget !== null} onClose={() => setRenameTarget(null)}>
+                    {renameTarget && <form className="space-y-3" onSubmit={(event) => {
+                        event.preventDefault();
+                        const title = renameTarget.title.trim();
+                        if (!title) return;
+                        void commitCanvas([{ type: "update_node", id: renameTarget.id, patch: { title } }]);
+                        setRenameTarget(null);
+                    }}>
+                        <input autoFocus aria-label="节点名称" maxLength={64} value={renameTarget.title}
+                            className="w-full rounded-md border bg-transparent px-3 py-2 text-sm"
+                            onChange={(event) => setRenameTarget({ ...renameTarget, title: event.target.value })} />
+                        <Button type="submit" disabled={!renameTarget.title.trim()}>保存</Button>
+                    </form>}
+                </CanvasDialog>
 
                 <AssetFolderMoveDialog
                     open={assetFolderTarget !== null}

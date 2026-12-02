@@ -8,6 +8,7 @@ import type { CanvasSession } from "./canvas-session";
 type Nodes = { nodeId: string };
 type Media = { nodeId?: string; position?: Position };
 export type HostActionMap = {
+    nodeRename: [Nodes, void];
     nodeSaveAsset: [Nodes & { folderId?: string }, void];
     nodeSelectReferences: [Nodes, void];
     nodeTogglePanel: [Nodes, void];

@@ -1,4 +1,4 @@
-import { Hand, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
+import { ChevronDown, ChevronRight, Hand, Pencil, Info, MousePointerClick, RefreshCw, Trash2, Ungroup } from "lucide-react";
 import type { NodeToolContribution } from "@infinite-canvas/plugin-sdk";
 import { canvasApply, canvasDeleteNodes, canvasUngroupNodes, nodeRetry, nodeTools } from "@infinite-canvas/plugin-sdk/builtin";
 import { CanvasNodeType, isImageCanvasNode } from "@infinite-canvas/shared/canvas/schema/canvas";
@@ -9,6 +9,21 @@ import { builtinPlugin } from "@workbench/lib/plugins/registry";
 export function registerBuiltinNodeTools() {
     const tools: Array<[string, NodeToolContribution["resolve"]]> = [
         ["info", (ctx) => ({ title: "查看节点信息", label: "信息", icon: <Info className="size-4" />, run: () => hostActions.nodeOpenInfo({ nodeId: ctx.node.id }) })],
+        ["rename", (ctx) => ctx.node.type === CanvasNodeType.Group ? {
+            title: "重命名", label: "重命名", icon: <Pencil className="size-4" />, run: () => hostActions.nodeRename({ nodeId: ctx.node.id }),
+        } : null],
+        ["toggle-group", (ctx) => {
+            if (ctx.node.type !== CanvasNodeType.Group) return null;
+            const collapsed = Boolean(ctx.node.metadata?.groupCollapsed);
+            const label = collapsed ? "展开组" : "折叠组";
+            return {
+                title: label, label, icon: collapsed ? <ChevronRight className="size-4" /> : <ChevronDown className="size-4" />,
+                run: runNodeCommand(ctx, canvasApply, {
+                    ops: [{ type: "update_node", id: ctx.node.id, metadata: { groupCollapsed: !collapsed } }],
+                    selection: { nodeIds: [ctx.node.id], connectionId: null },
+                }),
+            };
+        }],
         ["ungroup", (ctx) => ctx.node.type === CanvasNodeType.Group && getNodeDefinition(ctx.node.type) ? { title: "取消节点分组", label: "解散组", icon: <Ungroup className="size-4" />, run: runNodeCommand(ctx, canvasUngroupNodes, { nodeIds: [ctx.node.id] }) } : null],
         ["delete", (ctx) => ({ title: "移除节点", label: "删除", icon: <Trash2 className="size-4" />, danger: true, run: runNodeCommand(ctx, canvasDeleteNodes, { nodeIds: [ctx.node.id] }) })],
         ["retry", (ctx) => ctx.node.metadata?.status === "error" && getNodeDefinition(ctx.node.type) ? { title: "重新生成", label: "重试", icon: <RefreshCw className="size-4" />, run: runNodeCommand(ctx, nodeRetry, { nodeId: ctx.node.id }) } : null],
